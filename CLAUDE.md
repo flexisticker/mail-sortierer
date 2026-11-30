@@ -4,6 +4,16 @@ Eigenes Projekt von Michael (Flexisticker), **getrennt von Vedly** (`flexisticke
 **Keine Passwörter, Tokens oder Schlüssel in Code, Doku oder diese Datei.**
 **Regel 2FA: höchstens 10 Fehlversuche, dann Sperre (Kundenvorgabe 21.11.2026, gilt für alle Projekte).**
 
+**Regel (Kundenvorgabe 30.11.2026, gilt für alle Projekte): Sicherheits-Checkliste bei jeder Änderung mitdenken** – neue Routen/Funktionen
+vor dem Ausliefern gegen diese 20 Punkte prüfen: Auth nicht nur in Middleware/Frontend (Pfad-Tricks), keine internen Dateien ausliefern
+(.git, .env, data, .map), Datei-/Upload-Ordner nur mit Auth, Preise/Rollen/IDs nie vom Client übernehmen, Login/Codes mit Fehlversuch-Sperre,
+keine offenen DB-/Admin-Ports, Fremdskripte mit fester Version + CSP/kein innerHTML mit Fremddaten, kostenpflichtige Aufrufe (KI, fal, Mail, SMS)
+nur mit Auth + Limit, Fremdtext in KI-Prompts als Daten behandeln (KI-Ausgabe nie ungeprüft in Shell/Pfade/HTML), starke Zufalls-Tokens
+(crypto) + HttpOnly/SameSite-Cookies + zeitkonstanter Vergleich, Race Conditions (gleichzeitige Anfragen), keine unbestätigten E-Mails
+verknüpfen, keine verwaisten DNS-Ziele, SSRF (Nutzer-URLs nicht auf LAN/localhost), Path Traversal/ZIP-Slip, Links nie aus Host-Header,
+keine Stacktraces/Interna an den Client, Clickjacking-Schutz (frame-ancestors), keine offenen Redirects, gleiche Fehlermeldung egal ob
+Benutzer existiert. Dazu: keine Shell mit Nutzertext, CSRF-Schutz, keine Secrets im Repo.
+
 ## Ziel & Entscheidungen (17.11.2026)
 
 - Outlook-Postfach (Alfahosting, **IMAP**) aufräumen mit **lokaler KI** – Kundendaten dürfen das Haus nicht verlassen.
@@ -232,4 +242,9 @@ Eigenes Projekt von Michael (Flexisticker), **getrennt von Vedly** (`flexisticke
   Aufheben: Verwaltung „Fehlversuche zurücksetzen“ (`unlockName`, Pill „2FA gesperrt“), Passwort-/2FA-Reset, Entsperren, `reset-admin.js`.
   Getestet (Server + Skript, öffentliche IP per X-Forwarded-For): 5 → neu anmelden, 10 → Sperre + IP 403, nach Neustart weiter gesperrt, Entsperren geht, shield-check grün.
   **Nicht getestet:** im Browser (nur per Skript), Mail-Benachrichtigung gibt es nicht (Postwart verschickt keine Systemmails).
-
+- **2.9.1 (30.11.2026): Sicherheitsprüfung.** Offener Redirect: `safeLocal(v, def, prefix)` in `webutil.js` (nur Pfade mit genau einem `/` am Anfang, kein `\`,
+  keine Steuerzeichen, nach `new URL` normalisiert erneut geprüft, z. B. `/.//evil` → Standardziel), `back()` nutzt es immer und fasst führende `//` zusammen;
+  `safeBack`/`safeTo`/`invBack` (web.js) und `weiter` (web-admin.js) darüber. SSRF Lexware: `lexwareBase()` (invoice.js) nur `https://api.lexware.io` bzw.
+  `https://api.lexoffice.io` (ohne Port/Pfad), für den Lexware-Nachbau weitere Basis-Adressen per `LEXWARE_URL_EXTRA` (Komma-getrennt); Prüfung beim Speichern und bei
+  jedem Aufruf, `redirect: 'error'`, Fehlermeldung nur Status + `message` aus Lexwares JSON (kein roher Antworttext). `VERSION` in html.js stand noch auf 2.8.1 → 2.9.1.
+  Getestet (Server + Skript mit Anmeldung/2FA): `/harmlos` mit `/.//evil.example`, `//`, `/\`, `/x/..//` → `/`; Lexware-Adresse LAN-IP/http/fremder Host/Port abgelehnt.

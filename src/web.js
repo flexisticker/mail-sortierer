@@ -7,7 +7,7 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { db, now, log, withUser } from './db.js'
 import { hasUsers, sessionFor, getUser, featuresOf, verifyPassword, changePassword, checkSecondFactor, regenerateRecovery, recoveryLeft } from './auth.js'
-import { COOKIE, sessionCookie, cookie, back, int, errText, flash } from './webutil.js'
+import { COOKIE, sessionCookie, cookie, back, int, errText, flash, safeLocal } from './webutil.js'
 import { shield, noteVisitor, isHome } from './shield.js'
 import { registerLogin, mfaLocked } from './web-login.js'
 import { registerAdmin } from './web-admin.js'
@@ -21,7 +21,7 @@ import { licenseState, activate, checkin, release } from './license.js'
 import { listAccounts, getAccount, saveAccount, deleteAccount, setAccountMode, accountLabel, accountHasPassword, smtpOf, saveSmtp } from './accounts.js'
 import { testSmtp } from './compose.js'
 import { getSecret } from './secrets.js'
-import { collecting, getInvoice, toAccounting, markPrivate, markNoInvoice, markOrder, reopen, release as releaseInvoice, editInvoice, forgetInvoiceLearning, applyYearSetting, checkScanDir, filePath, lexwareTest, monthName, STATUS as INV_STATUS } from './invoice.js'
+import { collecting, getInvoice, toAccounting, markPrivate, markNoInvoice, markOrder, reopen, release as releaseInvoice, editInvoice, forgetInvoiceLearning, applyYearSetting, checkScanDir, filePath, lexwareTest, lexwareBase, monthName, STATUS as INV_STATUS } from './invoice.js'
 import { withClient, listFolders } from './imap.js'
 import { parseDnsServers, systemDnsServers, testBlocklists } from './security.js'
 import { cleanupCfg, requestEmpty } from './cleanup.js'
@@ -336,7 +336,7 @@ export function createApp () {
   })
 
   const withAnchor = (url, a) => /^[mr]\d{1,12}$/.test(String(a || '')) ? url.replace(/#.*$/, '') + '#' + a : url
-  const safeBack = (v, a) => withAnchor((typeof v === 'string' && v.startsWith('/') && !v.startsWith('//')) ? v.replace(/[?&](ok|fehler)=[^&]*/g, '') : '/mails', a)
+  const safeBack = (v, a) => withAnchor(safeLocal(v, '/mails').replace(/[?&](ok|fehler)=[^&]*/g, ''), a)
 
   app.post('/mails/:id/korrektur', async (req, res) => {
     try {
@@ -355,7 +355,7 @@ export function createApp () {
     } catch (e) { back(res, safeBack(req.body.zurueck, req.body.anker), { err: errText(e) }) }
   })
   // --- Rückfrage nach „ist harmlos“: weitere Mails desselben Absenders mit neu einordnen? ---
-  const safeTo = (v) => (typeof v === 'string' && v.startsWith('/') && !v.startsWith('//') && !v.includes('\\')) ? v.replace(/[?&](ok|fehler)=[^&]*/g, '') : '/'
+  const safeTo = (v) => safeLocal(v, '/').replace(/[?&](ok|fehler)=[^&]*/g, '')
   app.get('/harmlos', (req, res) => {
     const sender = String(req.query.absender || '').toLowerCase().slice(0, 200)
     const to = safeTo(String(req.query.zurueck || ''))
@@ -646,7 +646,7 @@ export function createApp () {
     res.send(page({ title: 'Rechnungen', body, session: s, path: '/rechnungen', wide: true, ...flash(req) }))
   })
 
-  const invBack = (v, a) => withAnchor((typeof v === 'string' && v.startsWith('/rechnungen') && !v.startsWith('//')) ? v.replace(/[?&](ok|fehler)=[^&]*/g, '') : '/rechnungen', a)
+  const invBack = (v, a) => withAnchor(safeLocal(v, '/rechnungen', '/rechnungen').replace(/[?&](ok|fehler)=[^&]*/g, ''), a)
   app.post('/rechnungen/aktion', async (req, res) => {
     const ids = [].concat(req.body.ids || []).map(x => int(x, 1, 1e12, 0)).filter(Boolean).slice(0, 300)
     const to = invBack(req.body.zurueck, req.body.anker)
@@ -957,7 +957,8 @@ export function createApp () {
     const accId = int(b.accountId, 0, 1e9, 0)
     if (accId && !getAccount(accId)) return back(res, '/einstellungen#rechnungen', { err: 'Postfach nicht gefunden.' })
     const lexUrl = String(b.lexwareUrl || '').trim()
-    if (lexUrl && !/^https:\/\//.test(lexUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(lexUrl)) return back(res, '/einstellungen#rechnungen', { err: 'Lexware-Adresse muss mit https:// beginnen.' })
+    let lexBase = 'https://api.lexware.io'
+    try { if (lexUrl) lexBase = lexwareBase(lexUrl) } catch (e) { return back(res, '/einstellungen#rechnungen', { err: e.message }) }
     saveConfig({ invoices: {
       accountId: accId,
       root: cleanFolderName(b.root) || 'Rechnungen',
@@ -969,7 +970,7 @@ export function createApp () {
       fromYear: b.fromYear ? int(b.fromYear, 2000, 2100, 0) : 0,
       scanDir: String(b.scanDir || '').trim().slice(0, 260),
       scanUser: String(b.scanUser || '').trim().slice(0, 120),
-      lexwareUrl: lexUrl || 'https://api.lexware.io',
+      lexwareUrl: lexBase,
     } })
     if (b.lexwareKey) setSecret('lexwareKey', String(b.lexwareKey).trim().slice(0, 500))
     if (b.scanPass) setSecret('scanPassword', String(b.scanPass).slice(0, 200))

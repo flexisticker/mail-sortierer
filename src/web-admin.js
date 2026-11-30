@@ -14,7 +14,7 @@ import { getConfig, saveConfig, targetLabel } from './config.js'
 import { listModels, queueLength, serverStatus, serversOf, noteTest } from './ollama.js'
 import { classify } from './classify.js'
 import { listAccounts } from './accounts.js'
-import { back, int, errText, flash } from './webutil.js'
+import { back, int, errText, flash, safeLocal } from './webutil.js'
 import { PLATFORM } from './config.js'
 
 const tabs = (active) => `<nav class="tabs">${[['/verwaltung', 'Nutzer'], ['/verwaltung/ki', 'Gemeinsame KI'], ['/verwaltung/schutz', 'Angriffsschutz'], ['/verwaltung/check', 'Sicherheits-Check']]
@@ -36,7 +36,7 @@ export function registerAdmin (app) {
   }
 
   app.get('/verwaltung/bestaetigen', (req, res) => {
-    const weiter = /^\/verwaltung(\/|$|\?)/.test(String(req.query.weiter || '')) ? String(req.query.weiter) : '/verwaltung'
+    const weiter = safeLocal(String(req.query.weiter || ''), '/verwaltung', '/verwaltung')
     res.send(page({
       title: 'Bestätigen', session: req.session, path: '/verwaltung', ...flash(req),
       body: `<section class="card narrow"><h1>System-Bereich bestätigen</h1>
@@ -47,7 +47,7 @@ export function registerAdmin (app) {
     }))
   })
   app.post('/verwaltung/bestaetigen', (req, res) => {
-    const weiter = /^\/verwaltung(\/|$|\?)/.test(String(req.body.weiter || '')) ? String(req.body.weiter) : '/verwaltung'
+    const weiter = safeLocal(String(req.body.weiter || ''), '/verwaltung', '/verwaltung')
     const r = checkSecondFactor(req.session, req.body.code, { stepup: true, ip: req.ip })
     if (r.error === 'locked') return mfaLocked(req, res, r.until)
     if (r.error === 'gone') return res.redirect(303, '/anmelden')

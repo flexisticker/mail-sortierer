@@ -624,12 +624,12 @@ export async function lexwareUpload (inv) {
   const fd = new FormData()
   fd.append('file', new Blob([buf], { type }), inv.file_name || path.basename(p))
   fd.append('type', 'voucher')
-  const base = String(cfg.invoices.lexwareUrl || 'https://api.lexware.io').replace(/\/+$/, '')
+  const base = lexwareBase(cfg.invoices.lexwareUrl)
   for (let attempt = 0; attempt < 3; attempt++) {
-    const r = await fetch(base + '/v1/files', { method: 'POST', headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }, body: fd })
+    const r = await fetch(base + '/v1/files', { method: 'POST', headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }, body: fd, redirect: 'error' })
     if (r.status === 429) { await new Promise(res => setTimeout(res, 1500 * (attempt + 1))); continue }
     const text = await r.text()
-    if (!r.ok) throw new Error(`Lexware ${r.status}: ${text.slice(0, 300) || r.statusText}`)
+    if (!r.ok) throw new Error(lexwareError(r, text))
     try { return JSON.parse(text).id || '' } catch { return '' }
   }
   throw new Error('Lexware: zu viele Anfragen – später erneut versuchen.')
@@ -639,11 +639,34 @@ export async function lexwareTest () {
   const cfg = getConfig()
   const key = getSecret('lexwareKey')
   if (!key) throw new Error('Kein Schlüssel hinterlegt.')
-  const r = await fetch(String(cfg.invoices.lexwareUrl).replace(/\/+$/, '') + '/v1/profile', { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } })
+  const r = await fetch(lexwareBase(cfg.invoices.lexwareUrl) + '/v1/profile', { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }, redirect: 'error' })
   const t = await r.text()
-  if (!r.ok) throw new Error(`Lexware ${r.status}: ${t.slice(0, 200)}`)
-  const j = JSON.parse(t)
-  return j.companyName || j.organizationName || 'verbunden'
+  if (!r.ok) throw new Error(lexwareError(r, t))
+  let j = {}
+  try { j = JSON.parse(t) } catch { throw new Error('Lexware: unerwartete Antwort.') }
+  return String(j.companyName || j.organizationName || 'verbunden').slice(0, 200)
+}
+
+// Lexware-Adresse nur https auf den bekannten Lexware-Hosts (Schutz gegen SSRF: sonst ließe sich der Server
+// auf Geräte im Heimnetz lenken, und der API-Schlüssel ginge an fremde Hosts). Für Tests mit dem Lexware-Nachbau
+// lassen sich weitere Basis-Adressen über die Umgebungsvariable LEXWARE_URL_EXTRA (Komma-getrennt) freigeben.
+export const LEXWARE_HOSTS = ['api.lexware.io', 'api.lexoffice.io']
+export function lexwareBase (v) {
+  const raw = String(v || 'https://api.lexware.io').trim().replace(/\/+$/, '')
+  const extra = String(process.env.LEXWARE_URL_EXTRA || '').split(',').map(x => x.trim().replace(/\/+$/, '')).filter(Boolean)
+  if (extra.includes(raw)) return raw
+  let u
+  try { u = new URL(raw) } catch { throw new Error('Lexware-Adresse ungültig.') }
+  if (u.protocol !== 'https:' || !LEXWARE_HOSTS.includes(u.hostname.toLowerCase()) || u.port || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) {
+    throw new Error(`Lexware-Adresse nicht erlaubt – nur https://${LEXWARE_HOSTS.join(' oder https://')}.`)
+  }
+  return u.origin
+}
+// Fehlermeldung ohne rohen Antworttext: nur Status und ggf. die Meldung aus Lexwares JSON-Fehlerobjekt.
+function lexwareError (r, text) {
+  let m = ''
+  try { const j = JSON.parse(text); m = typeof j.message === 'string' ? j.message : '' } catch { /* kein JSON */ }
+  return `Lexware ${r.status}${m ? ': ' + m.replace(/[\u0000-\u001f]/g, ' ').slice(0, 200) : (r.statusText ? ' ' + r.statusText : '')}`
 }
 
 export async function toAccounting (ids) {
