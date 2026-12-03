@@ -13,6 +13,14 @@ nur mit Auth + Limit, Fremdtext in KI-Prompts als Daten behandeln (KI-Ausgabe ni
 verknüpfen, keine verwaisten DNS-Ziele, SSRF (Nutzer-URLs nicht auf LAN/localhost), Path Traversal/ZIP-Slip, Links nie aus Host-Header,
 keine Stacktraces/Interna an den Client, Clickjacking-Schutz (frame-ancestors), keine offenen Redirects, gleiche Fehlermeldung egal ob
 Benutzer existiert. Dazu: keine Shell mit Nutzertext, CSRF-Schutz, keine Secrets im Repo.
+**Ergänzt 03.12.2026 (Michael) – Punkte 21–27:** (21) keine Geheimnisse im Browser-Code: alles mit öffentlichem Präfix (`VITE_`, `NEXT_PUBLIC_`, `REACT_APP_` …) oder per `define` steht lesbar im
+ausgelieferten JavaScript – Schlüssel für KI, fal, Mail, Bezahlen, Webhooks nur im Server; (22) Lieferkette: Lockfile + feste Versionen, Paketprüfung (`npm audit` o. Ä.)
+als eigener Schritt, der nicht hinter anderen Tests übersprungen wird, Basis-Image aktuell halten; (23) Datenbankabfragen nur mit Parametern, nie
+Nutzertext in SQL zusammensetzen (auch LIKE/ORDER BY); (24) Protokoll + Alarm: Anmeldefehler, Sperren und Admin-Aktionen protokollieren, bei
+Auffälligkeiten jemanden benachrichtigen, nie Passwörter/Tokens/Schlüssel in Logs; (25) eingehende Webhooks nur mit geprüfter Signatur, CORS nie `*`
+zusammen mit Anmeldung/Cookies – nur die eigene Herkunft; (26) Geheimnisse nie in der Git-Historie (`.env` gitignored, Historie prüfen, z. B. gitleaks;
+Fund = Schlüssel beim Anbieter erneuern); (27) im Fehlerfall sperren statt öffnen: wirft eine Prüfung (Anmeldung, Lizenz, Limit, Signatur) einen Fehler,
+gilt die Anfrage als abgelehnt.
 
 ## Ziel & Entscheidungen (17.11.2026)
 
