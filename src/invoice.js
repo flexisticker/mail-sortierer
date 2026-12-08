@@ -11,7 +11,7 @@ import { pdfStreams, pdfRisk, scanAttachment } from './security.js'
 import { FREEMAIL } from './learn.js'
 import { licensedFull } from './license.js'
 import { chatJson } from './ollama.js'
-import { getAccount, accountLabel } from './accounts.js'
+import { getAccount, accountLabel, accountKind } from './accounts.js'
 import { withClient, ensurePath, appendMessage, moveMessage, findByMsgId, pathString } from './imap.js'
 import { getSecret } from './secrets.js'
 
@@ -201,6 +201,42 @@ export function detectCompany (text, cfg) {
   return best ? best.company : ''
 }
 
+// ---------- Eigene Merkmale: Stichwörter und Absender, die eine Rechnung als geschäftlich bzw. privat kennzeichnen ----------
+// Listen in den Einstellungen (je Zeile ein Eintrag; Absender = Adresse oder Domain), dazu die Art des Postfachs, aus dem die Rechnung kam.
+export const listOf = (v) => String(v || '').split(/\r?\n|;/).map(x => x.trim()).filter(Boolean).slice(0, 200)
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function findWord (text, words) {
+  const t = String(text || '')
+  for (const w of words) {
+    if (w.length < 2) continue
+    const re = w.length <= 3 ? new RegExp(`(^|[^\\p{L}\\p{N}])${escRe(w)}($|[^\\p{L}\\p{N}])`, 'iu') : new RegExp(escRe(w), 'i')
+    if (re.test(t)) return w
+  }
+  return ''
+}
+function senderHit (from, list) {
+  const f = String(from || '').toLowerCase().trim()
+  if (!f.includes('@')) return ''
+  const dom = f.split('@')[1]
+  for (const raw of list) {
+    const x = raw.toLowerCase().replace(/^@/, '')
+    if (x.includes('@') ? f === x : (dom === x || dom.endsWith('.' + x))) return raw
+  }
+  return ''
+}
+/** → { s: 'business'|'private', tier: 'sender'|'words'|'account', why } oder null */
+export function invoiceRule (cfg, { from, text, accKind }) {
+  const iv = cfg.invoices
+  let h
+  if ((h = senderHit(from, listOf(iv.businessSenders)))) return { s: 'business', tier: 'sender', why: `Absender „${h}“ ist bei dir als geschäftlich eingetragen` }
+  if ((h = senderHit(from, listOf(iv.privateSenders)))) return { s: 'private', tier: 'sender', why: `Absender „${h}“ ist bei dir als privat eingetragen` }
+  if ((h = findWord(text, listOf(iv.businessWords)))) return { s: 'business', tier: 'words', why: `Stichwort „${h}“ (geschäftlich)` }
+  if ((h = findWord(text, listOf(iv.privateWords)))) return { s: 'private', tier: 'words', why: `Stichwort „${h}“ (privat)` }
+  if (accKind === 'business') return { s: 'business', tier: 'account', why: 'aus gewerblichem Postfach' }
+  if (accKind === 'private') return { s: 'private', tier: 'account', why: 'aus privatem Postfach' }
+  return null
+}
+
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9äöüß]/g, '')
 export function dedupeKey ({ number, amount, supplier }) {
   const n = norm(number)
@@ -328,7 +364,7 @@ function findDuplicate (hash, key) {
 }
 
 // Beleg-Dateien + Angaben aus einer Mail (oder einem Scan) bestimmen
-export async function analyze (cfg, { source, pdf, pdfName, from, subject, mailDate, text }) {
+export async function analyze (cfg, { source, pdf, pdfName, from, subject, mailDate, text, accKind }) {
   let toLine = ''
   const riskyAtts = []
   let pdfBuf = pdf || null
@@ -380,7 +416,8 @@ export async function analyze (cfg, { source, pdf, pdfName, from, subject, mailD
     if (!info.brand && alias.brand) { info.brand = alias.brand; info.reason = 'wie bisher bei diesem Absender' }
     if (!info.brand && alias.private) { info.assignment = 'privat'; info.reason = 'bisher immer privat'; info.privateLearned = true }
   }
-  if (!info.brand && k && k.assignment === 'firma' && (!alias || !alias.private)) info.brand = k.company
+  info.rule = invoiceRule(cfg, { from, text: `${subject || ''}\n${fileName || ''}\n${text2}\n${bodyText}`, accKind })
+  if (!info.brand && k && k.assignment === 'firma' && (!alias || !alias.private) && !(info.rule && info.rule.s === 'private')) info.brand = k.company
   // Sicherheit: riskante PDF/Anhänge → Beleg gesperrt
   info.risk = []
   if (pdfBuf) info.risk.push(...pdfRisk(pdfBuf))
@@ -410,10 +447,16 @@ function storeDocs (info) {
   return out
 }
 
+// Reihenfolge: eigene Firma im Beleg › eingetragene Absender › Gelerntes (deine Korrekturen) › Stichwörter › Art des Postfachs › KI
 function suggestionFor (info, from) {
   if (info.brand) return 'business'
+  const r = info.rule
+  const byRule = () => { info.reason = r.why; if (r.s === 'private') info.privateSure = true; return r.s }
+  if (r && r.tier === 'sender') return byRule()
   const learned = learnedSuggestion(supplierKey(info.supplier, from))
   if (learned) { if (learned === 'private') info.privateLearned = true; return learned }
+  if (info.privateLearned) return 'private'
+  if (r) return byRule()
   return info.assignment === 'firma' ? 'business' : info.assignment === 'privat' ? 'private' : 'check'
 }
 const autoHint = (info) => 'automatisch privat – ' + (info.privateLearned ? 'bisher immer privat' : (info.reason || 'Einschätzung der KI'))
@@ -428,7 +471,7 @@ export async function handleMailInvoice (ctx, acc, rec, client) {
   if (!m) return null
   if (m.size > MAX_SOURCE) { log('warn', `Rechnung „${rec.subject}“ ist zu groß (${Math.round(m.size / 1e6)} MB) – bitte von Hand ablegen`); return null }
   const src = (await client.fetchOne(String(rec.uid), { source: true }, { uid: true })).source
-  const info = await analyze(cfg, { source: src, from: rec.from_addr, subject: rec.subject, mailDate: rec.date })
+  const info = await analyze(cfg, { source: src, from: rec.from_addr, subject: rec.subject, mailDate: rec.date, accKind: accountKind(acc) })
   if (!info.isInvoice && !info.pdf && !info.xml) return null // Zahlungsmeldung o. ä.: nur einsortieren
   if (info.risk.length) {
     // Gefährlicher Beleg: nicht kopieren, nicht ablegen – Mail kommt nach „Achtung Verdacht“
@@ -450,7 +493,7 @@ export async function handleMailInvoice (ctx, acc, rec, client) {
     log('info', `Rechnung ${info.number || rec.subject} ist doppelt (schon #${dup.id}) – nicht erneut abgelegt`)
     return null
   }
-  const priv = autoPrivate(cfg, { suggestion: base.suggestion, learned: info.privateLearned, order: info.order })
+  const priv = autoPrivate(cfg, { suggestion: base.suggestion, learned: info.privateLearned || info.privateSure, order: info.order })
   const parts = info.order ? orderParts(cfg, info.ym) : priv ? privateParts(cfg, info.ym) : monthParts(cfg, info.ym)
   const closed = yearClosed(info.ym, cfg)
   // Ohne Beleg (nur Hinweis „Rechnung im Kundenkonto“ o. ä.): ablegen, aber nichts zu prüfen – kein Fähnchen
@@ -583,7 +626,7 @@ export async function processScans (ctx, stats) {
         log('info', `Scan ${name} ist doppelt (schon #${dup.id})`)
         continue
       }
-      const priv = autoPrivate(cfg, { suggestion: base.suggestion, learned: info.privateLearned, order: info.order })
+      const priv = autoPrivate(cfg, { suggestion: base.suggestion, learned: info.privateLearned || info.privateSure, order: info.order })
       const tc = await ctx.client(target)
       const dest = await ensurePath(tc, info.order ? orderParts(cfg, info.ym) : priv ? privateParts(cfg, info.ym) : monthParts(cfg, info.ym))
       const subject = `Scan: ${[info.supplier, info.number].filter(Boolean).join(' ') || name}`
@@ -936,5 +979,24 @@ export async function applyAutoPrivate () {
   } catch (e) { log('warn', 'Private Rechnungen ablegen: ' + e.message) }
   if (n) log('info', `${n} private Rechnung(en) automatisch nach „${cfg.invoices.root}/${cfg.invoices.privateName}“ abgelegt`)
   if (m) log('info', `${m} private Rechnung(en) in Monatsordner umgezogen`)
+  return n
+}
+
+// Nach dem Speichern der Merkmale bzw. der Postfach-Art: offene Rechnungen neu einschätzen (ohne KI, nur Regeln).
+// Von dir Entschiedenes bleibt (bestätigt geschäftlich, aus Privat zurückgeholt, eigene Firma im Beleg). Privat-Vorschläge legt der nächste Durchlauf ab.
+export function applyRulesToOpen () {
+  const cfg = getConfig()
+  const KEEP = /^(von dir als geschäftlich bestätigt|aus Privat zurückgeholt|trotz Warnung freigegeben)/
+  const kinds = Object.fromEntries(db.prepare('SELECT id, kind FROM accounts').all().map(a => [a.id, a.kind]))
+  let n = 0
+  for (const r of db.prepare("SELECT * FROM invoices WHERE status IN ('open', 'error')").all()) {
+    if (r.brand || KEEP.test(r.hint || '')) continue
+    const rule = invoiceRule(cfg, { from: r.from_addr, text: `${r.subject || ''}\n${r.file_name || ''}\n${r.text_snippet || ''}\n${r.content || ''}`, accKind: r.source === 'scan' ? '' : kinds[r.account_id] })
+    let next = null
+    if (rule && (rule.tier === 'sender' || !learnedSuggestion(supplierKey(r.supplier, r.from_addr)))) next = { suggestion: rule.s, hint: rule.why }
+    else if (!rule && /^(Absender „|Stichwort „|aus (gewerblichem|privatem) Postfach)/.test(r.hint || '')) next = { suggestion: learnedSuggestion(supplierKey(r.supplier, r.from_addr)) || 'check', hint: 'Merkmal entfernt – bitte prüfen' }
+    if (next && (next.suggestion !== r.suggestion || next.hint !== r.hint)) { upd(r.id, next); n++ }
+  }
+  if (n) log('info', `${n} offene Rechnung(en) nach deinen Merkmalen neu eingeschätzt`)
   return n
 }

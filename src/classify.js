@@ -23,10 +23,19 @@ export function bizText (cfg) {
   return name || desc ? `des Betriebs ${[name, desc].filter(Boolean).join(' – ')}` : 'eines kleinen Betriebs'
 }
 
-function systemPrompt (cfg) {
-  const cats = kiCategories(cfg)
+// Privates Postfach: geschäftliche Ordner bietet die KI dort nicht an (Regeln/Kontakte gelten weiter)
+const BUSINESS_ONLY = new Set(['kunden', 'lieferanten'])
+export const categoriesFor = (cfg, kind) => kiCategories(cfg).filter(c => !(kind === 'private' && BUSINESS_ONLY.has(c.id)))
+const KIND_LINE = {
+  private: 'Dieses Postfach ist PRIVAT: Mails sind meist privat (Bestellungen, Abos, Familie, Vereine).',
+  business: 'Dieses Postfach ist GESCHÄFTLICH: Mails betreffen fast immer den Betrieb.'
+}
+
+function systemPrompt (cfg, kind) {
+  const cats = categoriesFor(cfg, kind)
   return [
     `Du sortierst E-Mails ${bizText(cfg)} in Ordner.`,
+    KIND_LINE[kind] || '',
     'Wähle genau eine Kategorie:',
     ...cats.map(c => `- ${c.id}: ${c.name} – ${c.desc}`),
     '- posteingang: Persönliche oder wichtige Mails, die der Inhaber selbst lesen muss und die in keine Kategorie eindeutig passen, sowie alles, was unklar ist.',
@@ -41,7 +50,7 @@ function systemPrompt (cfg) {
     '- sicherheit: 0–100, wie sicher du dir bist. grund: kurz auf Deutsch (höchstens 15 Wörter).',
     '- verdacht: 0–100, wie wahrscheinlich die Mail Phishing oder Betrug ist (gefälschter Absender, will Passwörter, TANs oder Zahlungen, droht mit Sperrung, gefälschte Rechnung). Normale Mails: 0–10.',
     'Antworte nur mit JSON.'
-  ].join('\n')
+  ].filter(Boolean).join('\n')
 }
 
 function describe (mail, extra = []) {
@@ -74,9 +83,9 @@ export async function classify (mail, cfg, opts = {}) {
   }
   if (contact) extra.push(`Bekannter Kontakt: ${targetLabel(contact.target, cfg)}${contact.name ? ' – ' + contact.name : ''}`)
 
-  const ids = kiCategories(cfg).map(c => c.id)
+  const ids = categoriesFor(cfg, mail.accKind).map(c => c.id)
   const ex = examplesFor(mail, cfg.maxExamples)
-  const messages = [{ role: 'system', content: systemPrompt(cfg) }]
+  const messages = [{ role: 'system', content: systemPrompt(cfg, mail.accKind) }]
   for (const e of ex) {
     messages.push({ role: 'user', content: describe(e) })
     messages.push({ role: 'assistant', content: JSON.stringify({ kategorie: e.target === 'inbox' ? 'posteingang' : e.target, sicherheit: 100, grund: 'So hat der Nutzer es selbst einsortiert.', verdacht: 0 }) })

@@ -141,6 +141,7 @@ async function processInbox (ctx, acc, client, cfg, map, stats, started, budget)
       const batch = await readMessages(client, todo.slice(i, i + 10))
       // Mehrere Ollama-Server: neue Mails gleichzeitig bewerten lassen (je Server eine), danach der Reihe nach ablegen
       const pre = new Map()
+      for (const m of batch) m.accKind = acc.kind
       const fresh = batch.filter(m => !byMsgid.get(acc.id, m.msgid))
       const n = Math.min(usableServers(cfg), fresh.length)
       if (n > 1) {
@@ -461,6 +462,7 @@ export async function reassessHarmless (acc0, folder, uids, sender) {
       for (const m of await readMessages(client, uids)) {
         await client.messageFlagsRemove(String(m.uid), ['\\Flagged', '$Phishing'], { uid: true }).catch(() => {})
         if (!sender && m.from_addr) trustSender(m.from_addr, 'ui')
+        m.accKind = acc.kind
         let d
         try { d = await assess(m, cfg, null) } catch (e) { d = { decision: 'inbox', source: 'correction', reason: 'KI gerade nicht erreichbar – bleibt im Posteingang (' + String(e.message || e).slice(0, 80) + ')' } }
         if (d.decision === 'verdacht' || d.decision === 'spam') d = { decision: 'inbox', source: 'correction', reason: 'als harmlos markiert' }

@@ -276,3 +276,13 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
   Getestet (GreenMail + Ollama-Mock + Playwright 1280/iPhone 13): Anfrage + Formular warten, Newsletter geht; Anfrage gelesen → Kunden; Training Newsletter wartet / Formular-Adresse
   sofort gibt frei; Kunden-Haken aus → wartende gehen; Knöpfe, Gelernt-Liste, Domain-Eintrag, Ordner-Haken, kein Überlauf. **Nicht getestet:** echtes Alfahosting/Outlook
   (Gelesen-Markierung kommt dort per IMAP \Seen an – Vorschaufenster in Outlook markiert evtl. schon nach Sekunden als gelesen), echtes WordPress-Formular (Reply-To gesetzt?).
+- **2.12.0 (08.12.2026): Art des Postfachs + eigene Merkmale für Rechnungen** (Idee Michael). Spalte `accounts.kind` private | mixed (Standard, Bestand) | business
+  (`ACCOUNT_KINDS`, `accountKind()`), Auswahl im Postfach-Formular, Pill in der Liste. Rechnungs-Einstellungen: `invoices.businessWords/businessSenders/privateWords/privateSenders`
+  (je Zeile; Wörter ≤ 3 Zeichen als ganzes Wort mit `\p{L}`, sonst Teilstring; Absender = Adresse oder Domain inkl. Subdomain). `invoiceRule(cfg, {from, text, accKind})` →
+  {s, tier sender|words|account, why}; `analyze(…, {accKind})` (Mail-Weg: Quell-Postfach `acc`, Scans ohne). **Vorrang in `suggestionFor`:** eigene Firma im Beleg › Absender-Liste ›
+  Gelerntes (invoiceDecisions/supplierAlias) › Stichwörter › Postfach-Art › KI. KI-Firmenvorschlag wird bei Privat-Regel ignoriert. Privat aus Regel = `privateSure` → zählt für
+  autoPrivate „learned“. Grund steht als `hint` und in der Liste („Vorschlag: geschäftlich · Stichwort „PLA““). `applyRulesToOpen()` nach Speichern der Merkmale bzw. Ändern der
+  Postfach-Art (offene ohne Marke, nicht bei von dir Entschiedenem). Sortieren: `classify` bekommt `mail.accKind` (Worker setzt es je Postfach), privat → keine Ordner kunden/lieferanten
+  für die KI (`categoriesFor`) + Prompt-Zeile; gewerblich → Prompt-Zeile. CSS `.grid2`. Getestet (GreenMail mit 2 Postfächern + Mocks + Playwright): privates Postfach → privat abgelegt,
+  „PLA“ aus privatem Postfach → geschäftlich, Absender-Domain → geschäftlich, „Kita“ → privat, neues Stichwort stuft offene um, KI-Enum ohne Kunden im privaten Postfach, 1280/390 px.
+  **Nicht getestet:** echte Postfächer/Belege, Qualität der Sortier-KI mit eingeschränkten Ordnern.

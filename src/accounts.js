@@ -8,6 +8,9 @@ export const getAccount = (id) => db.prepare('SELECT * FROM accounts WHERE id = 
 export const accountPassword = (a) => getSecret('imap:' + a.id)
 export const accountHasPassword = (a) => hasSecret('imap:' + a.id)
 export const accountLabel = (a) => a ? (a.name || a.user) : '?'
+// Art des Postfachs: privat, gemischt (Standard) oder gewerblich – hilft bei Rechnungen (Firma/privat) und beim Sortieren
+export const ACCOUNT_KINDS = { private: 'privat', mixed: 'gemischt', business: 'gewerblich' }
+export const accountKind = (a) => a && ACCOUNT_KINDS[a.kind] ? a.kind : 'mixed'
 
 export function saveAccount (data, password) {
   const t = now()
@@ -18,17 +21,18 @@ export function saveAccount (data, password) {
     secure: data.secure ? 1 : 0,
     user: String(data.user || '').trim().slice(0, 200),
     allow_self_signed: data.allowSelfSigned ? 1 : 0,
-    enabled: data.enabled === false ? 0 : 1
+    enabled: data.enabled === false ? 0 : 1,
+    kind: ACCOUNT_KINDS[data.kind] ? data.kind : 'mixed'
   }
   if (!v.host || !v.user) throw new Error('Server und Benutzer fehlen.')
   let id = Number(data.id) || 0
   if (id && getAccount(id)) {
-    db.prepare('UPDATE accounts SET name = ?, host = ?, port = ?, secure = ?, user = ?, allow_self_signed = ?, enabled = ? WHERE id = ?')
-      .run(v.name, v.host, v.port, v.secure, v.user, v.allow_self_signed, v.enabled, id)
+    db.prepare('UPDATE accounts SET name = ?, host = ?, port = ?, secure = ?, user = ?, allow_self_signed = ?, enabled = ?, kind = ? WHERE id = ?')
+      .run(v.name, v.host, v.port, v.secure, v.user, v.allow_self_signed, v.enabled, v.kind, id)
   } else {
     if (db.prepare('SELECT 1 FROM accounts WHERE lower(user) = lower(?) AND lower(host) = lower(?)').get(v.user, v.host)) throw new Error('Dieses Postfach ist schon eingetragen.')
-    id = Number(db.prepare("INSERT INTO accounts (name, host, port, secure, user, allow_self_signed, enabled, mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'probe', ?)")
-      .run(v.name, v.host, v.port, v.secure, v.user, v.allow_self_signed, v.enabled, t).lastInsertRowid)
+    id = Number(db.prepare("INSERT INTO accounts (name, host, port, secure, user, allow_self_signed, enabled, mode, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?, 'probe', ?, ?)")
+      .run(v.name, v.host, v.port, v.secure, v.user, v.allow_self_signed, v.enabled, t, v.kind).lastInsertRowid)
   }
   if (password) setSecret('imap:' + id, String(password).slice(0, 500))
   return getAccount(id)

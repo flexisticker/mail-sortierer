@@ -36,7 +36,11 @@ export const DEFAULT_CONFIG = {
     scanUser: '',            // Windows: Benutzer für eine Netzwerkfreigabe (\\\\NAS\\scan), Passwort verschlüsselt
     lexwareUrl: 'https://api.lexware.io',
     ownerName: '',           // Name des Inhabers, wie er in Rechnungsanschriften steht
-    companies: ''            // je Zeile eine Firma/Marke – steht sie in der Rechnung, ist sie geschäftlich
+    companies: '',           // je Zeile eine Firma/Marke – steht sie in der Rechnung, ist sie geschäftlich
+    businessWords: '',       // je Zeile ein Stichwort, das eine Rechnung als geschäftlich kennzeichnet (z. B. Filament, Druckerei)
+    businessSenders: '',     // je Zeile Absender-Adresse oder Domain → geschäftlich
+    privateWords: '',        // Gegenstück privat (z. B. Netflix, Kita)
+    privateSenders: ''
   },
   security: {
     phishThreshold: 60,      // ab dieser Punktzahl → Ordner „Achtung Verdacht“

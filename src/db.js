@@ -156,6 +156,7 @@ addColumn('accounts', 'smtp_secure', 'INTEGER NOT NULL DEFAULT 1')
 addColumn('accounts', 'smtp_user', 'TEXT')
 addColumn('accounts', 'smtp_same', 'INTEGER NOT NULL DEFAULT 1')  // gleiches Passwort wie IMAP
 addColumn('accounts', 'from_name', 'TEXT')
+addColumn('accounts', 'kind', "TEXT NOT NULL DEFAULT 'mixed'") // private | mixed | business – Art des Postfachs
 addColumn('accounts', 'sig_new', 'INTEGER')     // Standard-Signatur neue Mail
 addColumn('accounts', 'sig_reply', 'INTEGER')   // Standard-Signatur Antwort/Weiterleitung
 db.exec(`CREATE TABLE IF NOT EXISTS signatures (

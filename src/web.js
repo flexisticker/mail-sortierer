@@ -18,10 +18,10 @@ import { setSecret, hasSecret } from './secrets.js'
 import { page, esc, csrf, fmtDate, options, STATUS_LABEL, SOURCE_LABEL, manageHome } from './html.js'
 import { reassessRecord, reassessRecords, suspectsFrom, runOnce, isRunning, getStatus, setStatus, getAccStatus, correct, confirm, undo, requeueKept } from './worker.js'
 import { licenseState, activate, checkin, release } from './license.js'
-import { listAccounts, getAccount, saveAccount, deleteAccount, setAccountMode, accountLabel, accountHasPassword, smtpOf, saveSmtp } from './accounts.js'
+import { listAccounts, getAccount, saveAccount, deleteAccount, setAccountMode, accountLabel, accountHasPassword, smtpOf, saveSmtp, ACCOUNT_KINDS, accountKind } from './accounts.js'
 import { testSmtp } from './compose.js'
 import { getSecret } from './secrets.js'
-import { collecting, getInvoice, toAccounting, markPrivate, markBusiness, autoPrivateMode, AUTO_PRIVATE, markNoInvoice, markOrder, reopen, release as releaseInvoice, editInvoice, forgetInvoiceLearning, applyYearSetting, checkScanDir, filePath, lexwareTest, lexwareBase, monthName, STATUS as INV_STATUS } from './invoice.js'
+import { applyRulesToOpen, listOf, collecting, getInvoice, toAccounting, markPrivate, markBusiness, autoPrivateMode, AUTO_PRIVATE, markNoInvoice, markOrder, reopen, release as releaseInvoice, editInvoice, forgetInvoiceLearning, applyYearSetting, checkScanDir, filePath, lexwareTest, lexwareBase, monthName, STATUS as INV_STATUS } from './invoice.js'
 import { withClient, listFolders } from './imap.js'
 import { parseDnsServers, systemDnsServers, testBlocklists } from './security.js'
 import { cleanupCfg, requestEmpty } from './cleanup.js'
@@ -642,7 +642,7 @@ export function createApp () {
           ${r.risk ? ' · <span class="bad">Vorschau gesperrt</span>' : r.file ? ` · <a href="/rechnungen/${r.id}/datei" target="_blank" rel="noopener">${/\.xml$/i.test(r.file) ? 'XML' : 'PDF'} ansehen</a>` : ' · <span class="bad">kein Beleg</span>'}</div></td>
         <td><div class="what">${esc(r.content || r.subject || '–')}</div>
           ${r.status === 'blocked' ? `<div class="risk bad small">⚠ ${esc(r.hint || 'gesperrt')}</div>` : ''}
-          ${isOpen(r) ? `<div class="small ${r.suggestion === 'check' ? 'check-text' : r.suggestion === 'private' ? 'warn-text' : 'muted'}">${r.suggestion === 'check' ? '❓ Bitte prüfen: Firma oder privat?' : r.suggestion === 'private' ? 'Vorschlag: privat' : 'Vorschlag: geschäftlich' + (r.brand ? ' (' + esc(r.brand) + ')' : '')}</div>`
+          ${isOpen(r) ? `<div class="small ${r.suggestion === 'check' ? 'check-text' : r.suggestion === 'private' ? 'warn-text' : 'muted'}">${r.suggestion === 'check' ? '❓ Bitte prüfen: Firma oder privat?' : r.suggestion === 'private' ? 'Vorschlag: privat' : 'Vorschlag: geschäftlich' + (r.brand ? ' (' + esc(r.brand) + ')' : '')}${r.hint && /^(Absender „|Stichwort „|aus (gewerblichem|privatem) Postfach|von dir|aus Privat|Merkmal|bisher)/.test(r.hint) ? ' · ' + esc(r.hint) : ''}</div>`
             : `<div class="small muted">${esc(INV_STATUS[r.status] || r.status)}${r.decided_at ? ' · ' + fmtDate(r.decided_at) : ''}${r.hint && (r.status === 'duplicate' || (r.status === 'private' && /^automatisch/.test(r.hint))) ? ' · ' + esc(r.hint) : ''}</div>`}
           ${r.error ? `<div class="bad small">${esc(r.error)}</div>` : ''}
           <details><summary>Angaben ändern</summary><form method="post" action="/rechnungen/${r.id}/aendern" class="form two mini">${csrf(s)}<input type="hidden" name="anker" value="r${r.id}"><input type="hidden" name="zurueck" value="${esc(here)}">
@@ -785,6 +785,8 @@ export function createApp () {
         <label>Benutzer (meist die Mail-Adresse)<input name="user" value="${esc(a ? a.user : '')}" autocomplete="off" maxlength="200" required></label>
         <label>Server<input name="host" value="${esc(a ? a.host : (accounts[0] ? accounts[0].host : ''))}" placeholder="z. B. imap.dein-anbieter.de" maxlength="200" required></label>
         <label>Port<input name="port" type="number" value="${esc(a ? a.port : 993)}" min="1" max="65535"></label>
+        <label>Art des Postfachs<select name="kind">${options([['mixed', 'gemischt (privat und geschäftlich)'], ['business', 'gewerblich'], ['private', 'privat']], accountKind(a))}</select></label>
+        <p class="muted small span">Hilft bei Rechnungen (gewerblich → geschäftlich, privat → privat; steht deine Firma oder ein geschäftliches Stichwort im Beleg, gilt sie trotzdem als geschäftlich) und beim Sortieren (privat: keine Ordner „Kunden“/„Lieferanten“).</p>
         <label>Passwort${a && accountHasPassword(a) ? ' <span class="pill good">gespeichert</span>' : ''}<input name="pass" type="password" autocomplete="new-password" placeholder="${a && accountHasPassword(a) ? 'leer lassen = unverändert' : ''}"${a ? '' : ' required'}></label>
         <label class="check"><input type="checkbox" name="secure" value="1"${chk(a ? a.secure : 1)}> SSL/TLS (Port 993)</label>
         <label class="check"><input type="checkbox" name="enabled" value="1"${chk(a ? a.enabled : 1)}> Sortieren eingeschaltet</label>
@@ -824,7 +826,7 @@ export function createApp () {
 
     <section class="card" id="postfaecher" data-group="postfaecher"><h2>Postfächer</h2>
       <p class="muted">Alle Postfächer, die sortiert werden sollen (Zugangsdaten wie in Outlook). Passwörter werden verschlüsselt gespeichert und nie angezeigt. Gelerntes gilt für alle Postfächer.</p>
-      ${accounts.map(a => `<details class="acc"${String(req.query.offen) === String(a.id) ? ' open' : ''}><summary><b>${esc(accountLabel(a))}</b> <span class="muted small">${esc(a.user)} · ${esc(a.host)}</span>
+      ${accounts.map(a => `<details class="acc"${String(req.query.offen) === String(a.id) ? ' open' : ''}><summary><b>${esc(accountLabel(a))}</b> <span class="muted small">${esc(a.user)} · ${esc(a.host)}</span>${accountKind(a) !== 'mixed' ? ` <span class="pill">${ACCOUNT_KINDS[accountKind(a)]}</span>` : ''}
           <span class="pill ${a.mode === 'live' ? 'good' : 'warn'}">${a.mode === 'live' ? 'Scharf' : 'Probelauf'}</span>${a.enabled ? '' : ' <span class="pill">aus</span>'}${target && target.id === a.id ? ' <span class="pill info">Rechnungen</span>' : ''}</summary>
         <form method="post" action="/aktion/modus" class="row wrap mode-row">${csrf(s)}<input type="hidden" name="account" value="${a.id}"><input type="hidden" name="zurueck" value="einstellungen">
           ${a.mode === 'live'
@@ -844,6 +846,16 @@ export function createApp () {
         <label>Sammel-Postfach<select name="accountId"><option value="0">– Rechnungen nicht sammeln –</option>${options(accounts.map(a => [a.id, accountLabel(a) + ' (' + a.user + ')']), cfg.invoices.accountId)}</select></label>
         <label>Hauptordner<input name="root" value="${esc(cfg.invoices.root)}" maxlength="60"></label>
         <label>Ordner für Privates<input name="privateName" value="${esc(cfg.invoices.privateName)}" maxlength="60"></label>
+        <fieldset class="span"><legend>Merkmale: Woran erkennt Postwart geschäftliche und private Rechnungen?</legend>
+          <p class="muted small">Je Zeile ein Eintrag. Stichwörter werden im Betreff, Dateinamen und Belegtext gesucht (Groß-/Kleinschreibung egal; bis 3 Buchstaben nur als ganzes Wort, z. B. „PLA“ trifft nicht „Playmobil“).
+          Absender: ganze Adresse (<code>shop@lieferant.de</code>) oder Domain (<code>lieferant.de</code>, gilt auch für Unter-Domains).
+          Vorrang: deine Firma im Beleg › Absender hier › deine Korrekturen › Stichwörter › Art des Postfachs › KI.</p>
+          <div class="grid2">
+          <label>Geschäftlich – Stichwörter<textarea name="businessWords" rows="4" maxlength="4000" placeholder="Filament&#10;PLA&#10;Druckerei&#10;Folie">${esc(cfg.invoices.businessWords || '')}</textarea></label>
+          <label>Geschäftlich – Absender<textarea name="businessSenders" rows="4" maxlength="4000" placeholder="lieferant.de&#10;shop@filament.de">${esc(cfg.invoices.businessSenders || '')}</textarea></label>
+          <label>Privat – Stichwörter<textarea name="privateWords" rows="3" maxlength="4000" placeholder="Netflix&#10;Kita&#10;Hausratversicherung">${esc(cfg.invoices.privateWords || '')}</textarea></label>
+          <label>Privat – Absender<textarea name="privateSenders" rows="3" maxlength="4000" placeholder="zalando.de">${esc(cfg.invoices.privateSenders || '')}</textarea></label>
+          </div></fieldset>
         <label>Private Rechnungen automatisch ablegen<select name="autoPrivate">${options([['all', 'Ja – was die KI als privat erkennt'], ['learned', 'Nur bekannte Absender (bisher immer privat)'], ['off', 'Nein – immer erst zum Prüfen']], autoPrivateMode(cfg))}</select></label>
         <p class="muted small span">Private Rechnungen landen in „${esc(cfg.invoices.root)}/${esc(cfg.invoices.privateName)}/2026/2026-11“, ohne Fähnchen und nie bei Lexware. Unter Rechnungen → Privat siehst du sie und kannst mit „Doch geschäftlich“ korrigieren – die KI lernt mit.</p>
         <label>Ordner für „keine Rechnung“<input name="noInvoiceName" value="${esc(cfg.invoices.noInvoiceName)}" maxlength="60"></label>
@@ -973,7 +985,9 @@ export function createApp () {
     const b = req.body
     let acc
     try {
-      acc = saveAccount({ id: b.id, name: b.name, host: b.host, port: b.port, user: b.user, secure: b.secure === '1', allowSelfSigned: b.allowSelfSigned === '1', enabled: b.enabled === '1' }, b.pass)
+      const before = b.id ? getAccount(b.id) : null
+      acc = saveAccount({ id: b.id, name: b.name, host: b.host, port: b.port, user: b.user, secure: b.secure === '1', allowSelfSigned: b.allowSelfSigned === '1', enabled: b.enabled === '1', kind: b.kind }, b.pass)
+      if (before && accountKind(before) !== accountKind(acc)) applyRulesToOpen()
     } catch (e) { return back(res, '/einstellungen#postfaecher', { err: errText(e) }) }
     const to = `/einstellungen?offen=${acc.id}#postfaecher`
     if (b.next !== 'test') return back(res, to, { msg: `${accountLabel(acc)} gespeichert.` })
@@ -1039,6 +1053,10 @@ export function createApp () {
       root: cleanFolderName(b.root) || 'Rechnungen',
       privateName: cleanFolderName(b.privateName) || 'Privat',
       autoPrivate: AUTO_PRIVATE.includes(b.autoPrivate) ? b.autoPrivate : 'all',
+      businessWords: listOf(b.businessWords).map(x => x.slice(0, 80)).join('\n'),
+      businessSenders: listOf(b.businessSenders).map(x => x.slice(0, 120).toLowerCase()).join('\n'),
+      privateWords: listOf(b.privateWords).map(x => x.slice(0, 80)).join('\n'),
+      privateSenders: listOf(b.privateSenders).map(x => x.slice(0, 120).toLowerCase()).join('\n'),
       noInvoiceName: cleanFolderName(b.noInvoiceName) || 'Keine Rechnung',
       orderName: cleanFolderName(b.orderName) || 'Auftragsbestätigungen',
       flagOpen: b.flagOpen === '1',
@@ -1054,6 +1072,8 @@ export function createApp () {
       try { const r = await checkScanDir(); return back(res, '/einstellungen#rechnungen', { msg: `Scanner-Ordner erreichbar: ${r.pdfs} PDF(s) warten, Schreiben klappt.` }) } catch (e) { return back(res, '/einstellungen#rechnungen', { err: 'Scanner-Ordner: ' + errText(e) }) }
     }
     const yr = await applyYearSetting().catch(e => { log('warn', e.message); return { closed: 0, opened: 0 } })
+    const re = applyRulesToOpen()
+    if (b.next === 'save' && re) return back(res, '/einstellungen#rechnungen', { msg: `Gespeichert. ${re} offene Rechnung(en) nach deinen Merkmalen neu eingeschätzt${autoPrivateMode(getConfig()) !== 'off' ? ' – private werden beim nächsten Durchlauf abgelegt' : ''}.` })
     if (b.next !== 'test' && (yr.closed || yr.opened)) return back(res, '/einstellungen#rechnungen', { msg: `Gespeichert. ${yr.closed ? yr.closed + ' Rechnung(en) älterer Jahre abgeschlossen' : ''}${yr.closed && yr.opened ? ', ' : ''}${yr.opened ? yr.opened + ' wieder offen' : ''}.` })
     if (b.next !== 'test') return back(res, '/einstellungen#rechnungen', { msg: 'Gespeichert.' })
     try { const name = await lexwareTest(); back(res, '/einstellungen#rechnungen', { msg: `Lexware Office verbunden: ${name}` }) } catch (e) { back(res, '/einstellungen#rechnungen', { err: 'Lexware-Test fehlgeschlagen: ' + errText(e) }) }

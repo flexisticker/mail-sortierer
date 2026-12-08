@@ -345,3 +345,6 @@ details.cat > summary > * { min-width: 0; max-width: 100%; }
 .hlist li { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .hlist li:last-child { border-bottom: 0; }
 .hlist .check { align-items: flex-start; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.grid2 > label { display: grid; gap: 4px; }
+@media (max-width: 700px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
