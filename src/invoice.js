@@ -5,7 +5,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { simpleParser } from 'mailparser'
 import { db, now, log, dataDir, kvGet, kvSet } from './db.js'
-import { getConfig, companyList, PLATFORM } from './config.js'
+import { getConfig, saveConfig, companyList, PLATFORM } from './config.js'
 import { execFile } from 'node:child_process'
 import { pdfStreams, pdfRisk, scanAttachment } from './security.js'
 import { FREEMAIL } from './learn.js'
@@ -998,5 +998,59 @@ export function applyRulesToOpen () {
     if (next && (next.suggestion !== r.suggestion || next.hint !== r.hint)) { upd(r.id, next); n++ }
   }
   if (n) log('info', `${n} offene Rechnung(en) nach deinen Merkmalen neu eingeschätzt`)
+  return n
+}
+
+// ---------- Absender zuordnen: Rechnungsversender, die die Automatik nicht sicher einordnen konnte ----------
+// Schlüssel = Domain (bei Freemail die ganze Adresse). Unklar = es gibt offene „bitte prüfen“ oder widersprüchliche Ergebnisse (mal Firma, mal privat)
+// und der Absender steht weder in deinen Listen noch ist er als „gemischt“ markiert. Scans haben keinen Absender und fehlen hier.
+export const senderKeyOf = (addr) => { const a = realSender(addr); if (!a) return ''; const d = domainOf(a); return d && !FREEMAIL.has(d) ? d : a }
+const mixedList = () => kvGet('invoiceMixedSenders', [])
+export function unclearSenders () {
+  const cfg = getConfig()
+  const listed = [...listOf(cfg.invoices.businessSenders), ...listOf(cfg.invoices.privateSenders)]
+  const mixed = new Set(mixedList())
+  const groups = new Map()
+  for (const r of db.prepare("SELECT * FROM invoices WHERE source = 'mail' AND status NOT IN ('noinvoice', 'order', 'duplicate', 'blocked') ORDER BY id DESC").all()) {
+    const key = senderKeyOf(r.from_addr)
+    if (!key || mixed.has(key) || senderHit(r.from_addr, listed)) continue
+    let g = groups.get(key)
+    if (!g) { g = { key, kind: key.includes('@') ? 'Adresse' : 'Domain', names: {}, addrs: new Set(), n: 0, sum: 0, check: 0, business: 0, private: 0, last: '', contents: [], ids: [] }; groups.set(key, g) }
+    g.n++; g.ids.push(r.id); g.addrs.add(String(r.from_addr).toLowerCase())
+    if (r.supplier) g.names[r.supplier] = (g.names[r.supplier] || 0) + 1
+    if (r.amount != null) g.sum += r.amount
+    const d = r.inv_date || String(r.created_at).slice(0, 10)
+    if (d > g.last) g.last = d
+    if (r.content && g.contents.length < 3 && !g.contents.includes(r.content)) g.contents.push(r.content)
+    const open = ['open', 'error', 'archived', 'nodoc'].includes(r.status)
+    if (open && r.suggestion === 'check') g.check++
+    else if (r.status === 'private' || (open && r.suggestion === 'private')) g.private++
+    else if (r.status === 'sent' || r.brand || (open && r.suggestion === 'business')) g.business++
+  }
+  return [...groups.values()].filter(g => g.check > 0 || (g.business > 0 && g.private > 0))
+    .map(g => ({ ...g, name: Object.entries(g.names).sort((a, b) => b[1] - a[1])[0]?.[0] || g.key, addrs: [...g.addrs].slice(0, 3) }))
+    .sort((a, b) => b.check - a.check || b.n - a.n)
+}
+export const mixedSenders = () => mixedList()
+
+/** Absender von Hand zuordnen: business | private (→ Absender-Liste in den Einstellungen) | mixed (jedes Mal fragen) | ask (aus „gemischt“ zurück) */
+export function assignSender (key, kind) {
+  const k = String(key || '').trim().toLowerCase()
+  if (!/^([^@\s]+@)?[a-z0-9äöü.-]+\.[a-z]{2,}$/i.test(k)) throw new Error('Ungültiger Absender.')
+  const cfg = getConfig()
+  const without = (v) => listOf(v).filter(x => x.toLowerCase().replace(/^@/, '') !== k).join('\n')
+  const inv = { businessSenders: without(cfg.invoices.businessSenders), privateSenders: without(cfg.invoices.privateSenders) }
+  if (kind === 'business') inv.businessSenders = [inv.businessSenders, k].filter(Boolean).join('\n')
+  if (kind === 'private') inv.privateSenders = [inv.privateSenders, k].filter(Boolean).join('\n')
+  saveConfig({ invoices: inv })
+  kvSet('invoiceMixedSenders', [...new Set([...mixedList().filter(x => x !== k), ...(kind === 'mixed' ? [k] : [])])].slice(-1000))
+  // Offene Rechnungen dieses Absenders: auch von dir vorher Bestätigtes folgt der neuen Zuordnung
+  if (kind === 'business' || kind === 'private') {
+    for (const r of db.prepare("SELECT id, from_addr, brand FROM invoices WHERE status IN ('open', 'error') AND source = 'mail'").all()) {
+      if (senderKeyOf(r.from_addr) === k && !(kind === 'private' && r.brand)) upd(r.id, { suggestion: kind, hint: `Absender „${k}“ ist bei dir als ${kind === 'business' ? 'geschäftlich' : 'privat'} eingetragen` })
+    }
+  }
+  const n = applyRulesToOpen()
+  log('info', `Rechnungsabsender ${k}: ${{ business: 'geschäftlich', private: 'privat', mixed: 'gemischt (jedes Mal fragen)', ask: 'wieder offen' }[kind] || kind}`)
   return n
 }

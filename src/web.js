@@ -21,7 +21,7 @@ import { licenseState, activate, checkin, release } from './license.js'
 import { listAccounts, getAccount, saveAccount, deleteAccount, setAccountMode, accountLabel, accountHasPassword, smtpOf, saveSmtp, ACCOUNT_KINDS, accountKind } from './accounts.js'
 import { testSmtp } from './compose.js'
 import { getSecret } from './secrets.js'
-import { applyRulesToOpen, listOf, collecting, getInvoice, toAccounting, markPrivate, markBusiness, autoPrivateMode, AUTO_PRIVATE, markNoInvoice, markOrder, reopen, release as releaseInvoice, editInvoice, forgetInvoiceLearning, applyYearSetting, checkScanDir, filePath, lexwareTest, lexwareBase, monthName, STATUS as INV_STATUS } from './invoice.js'
+import { applyRulesToOpen, unclearSenders, mixedSenders, assignSender, listOf, collecting, getInvoice, toAccounting, markPrivate, markBusiness, autoPrivateMode, AUTO_PRIVATE, markNoInvoice, markOrder, reopen, release as releaseInvoice, editInvoice, forgetInvoiceLearning, applyYearSetting, checkScanDir, filePath, lexwareTest, lexwareBase, monthName, STATUS as INV_STATUS } from './invoice.js'
 import { withClient, listFolders } from './imap.js'
 import { parseDnsServers, systemDnsServers, testBlocklists } from './security.js'
 import { cleanupCfg, requestEmpty } from './cleanup.js'
@@ -579,7 +579,7 @@ export function createApp () {
     const s = req.session
     // Reiter: geschäftlich | privat | prüfen | alle (alte Links mit zuordnung=privat/pruefen landen im passenden Reiter)
     let zu = String(req.query.zuordnung || '')
-    const BEREICHE = ['geschaeft', 'privat', 'pruefen', 'alle']
+    const BEREICHE = ['geschaeft', 'privat', 'pruefen', 'absender', 'alle']
     let bereich = BEREICHE.includes(req.query.bereich) ? req.query.bereich : zu === 'privat' ? 'privat' : zu === 'pruefen' ? 'pruefen' : 'geschaeft'
     if (zu === 'privat' || zu === 'pruefen') zu = ''
     // Privat zeigt standardmäßig alle (dort ist fast alles schon erledigt), die anderen die offenen
@@ -611,11 +611,13 @@ export function createApp () {
       privatOffen: db.prepare(`SELECT COUNT(*) n FROM invoices WHERE status IN ('open','error') AND suggestion = 'private'`).get().n,
       pruefen: db.prepare(`SELECT COUNT(*) n FROM invoices WHERE ${SQL_CHECK}`).get().n
     }
+    const unclear = unclearSenders()
     const tabUrl = (b) => '/rechnungen?' + new URLSearchParams({ bereich: b, ...(jahr ? { jahr } : {}), ...(monat ? { monat } : {}), ...(q ? { q } : {}) })
     const tabsHtml = `<nav class="tabs inv-tabs" aria-label="Bereich">${[
       ['geschaeft', `🏢 Geschäftlich${tabN.geschaeft ? ` (${tabN.geschaeft} offen)` : ''}`],
       ['privat', `🏠 Privat (${tabN.privat}${tabN.privatOffen ? `, ${tabN.privatOffen} offen` : ''})`],
       ['pruefen', `❓ Zu prüfen (${tabN.pruefen})`],
+      ['absender', `🏷 Absender zuordnen (${unclear.length})`],
       ['alle', 'Alle']
     ].map(([k, l]) => `<a href="${esc(tabUrl(k))}"${k === bereich ? ' class="on" aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</nav>`
     const years = db.prepare(`SELECT DISTINCT substr(${ym}, 1, 4) y FROM invoices ORDER BY y DESC`).all().map(r => r.y).filter(Boolean)
@@ -623,6 +625,28 @@ export function createApp () {
     const target = collecting(cfg)
     const here = req.originalUrl
     const money = (v, c) => v == null ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (c && c !== 'EUR' ? c : '€')
+    if (bereich === 'absender') {
+      const mixed = mixedSenders()
+      const fmtD = (d) => /^\d{4}-\d{2}-\d{2}/.test(d) ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : ''
+      const btns = (key) => `<form method="post" action="/rechnungen/absender" class="inline">${csrf(s)}<input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="zurueck" value="${esc(here)}">
+        <button class="btn sm primary" name="wert" value="business" title="Alle Rechnungen dieses Absenders sind geschäftlich">Geschäftlich</button>
+        <button class="btn sm" name="wert" value="private" title="Alle Rechnungen dieses Absenders sind privat – werden automatisch abgelegt">Privat</button>
+        <button class="btn sm ghost" name="wert" value="mixed" title="Mal so, mal so – jede Rechnung einzeln prüfen">Gemischt</button></form>`
+      const body = `<h1>Rechnungen</h1>${tabsHtml}
+      <p class="muted">Diese Absender konnte die Automatik nicht sicher zuordnen: Es gibt Rechnungen „zum Prüfen“ oder sie waren mal geschäftlich, mal privat. Ein Klick trägt den Absender in deine Liste ein
+        (Einstellungen → Rechnungen → Merkmale) – offene Rechnungen werden sofort umgestellt, private beim nächsten Durchlauf abgelegt. „Gemischt“ heißt: jede Rechnung einzeln prüfen, der Absender verschwindet aus dieser Liste.
+        Domain = gilt für alle Adressen dieser Firma; bei Gmail, GMX &amp; Co. nur für die eine Adresse. Scans haben keinen Absender und stehen nicht hier.</p>
+      ${unclear.length ? `<div class="table-wrap"><table class="tbl senders"><thead><tr><th>Absender</th><th>Rechnungen</th><th>Bisher</th><th></th></tr></thead><tbody>
+        ${unclear.map(g => `<tr><td><div class="from">${esc(g.name)}</div><div class="small muted"><span class="pill">${esc(g.kind)}</span> ${esc(g.key)}${g.kind === 'Domain' ? ` · z. B. ${esc(g.addrs.join(', '))}` : ''}</div>
+            ${g.contents.length ? `<div class="small muted">${g.contents.map(esc).join(' · ')}</div>` : ''}</td>
+          <td class="nowrap">${g.n} · ${money(g.sum)}<div class="small muted">zuletzt ${esc(fmtD(g.last))}</div></td>
+          <td class="small">${[g.check ? `<span class="check-text">❓ ${g.check} zu prüfen</span>` : '', g.business ? `${g.business} geschäftlich` : '', g.private ? `${g.private} privat` : ''].filter(Boolean).join('<br>')}</td>
+          <td class="nowrap">${btns(g.key)}</td></tr>`).join('')}
+        </tbody></table></div>` : '<section class="card"><p class="muted">Alle Rechnungsabsender sind zugeordnet. 🎉</p></section>'}
+      ${mixed.length ? `<section class="card"><h2>Als „gemischt“ markiert</h2><p class="muted small">Rechnungen dieser Absender werden jedes Mal einzeln geprüft (KI bzw. Stichwörter entscheiden).</p>
+        <div class="row wrap">${mixed.map(k => `<form method="post" action="/rechnungen/absender" class="inline">${csrf(s)}<input type="hidden" name="key" value="${esc(k)}"><input type="hidden" name="zurueck" value="${esc(here)}"><input type="hidden" name="wert" value="ask"><span class="pill">${esc(k)}</span> <button class="btn sm ghost" title="Wieder in die Liste oben aufnehmen">zurücknehmen</button></form>`).join('')}</div></section>` : ''}`
+      return res.send(page({ title: 'Rechnungen – Absender zuordnen', body, session: s, path: '/rechnungen', wide: true, ...flash(req) }))
+    }
     const ymd = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : ''
     const statusOpts = [['open', `Offen (${(counts.open || 0) + (counts.error || 0)})`], ['sent', `In Lexware (${counts.sent || 0})`], ['private', `Privat (${counts.private || 0})`], ['order', `Auftragsbestätigungen (${counts.order || 0})`], ['nodoc', `Ohne Beleg (${counts.nodoc || 0})`], ['noinvoice', `Keine Rechnung (${counts.noinvoice || 0})`], ['duplicate', `Doppelt (${counts.duplicate || 0})`], ['blocked', `Gesperrt (${counts.blocked || 0})`], ['archived', `Jahr abgeschlossen (${counts.archived || 0})`], ['', 'Alle']]
     // nach Monat gruppieren (Monat = Rechnungsdatum)
@@ -716,6 +740,17 @@ export function createApp () {
     res.send(page({ title: 'Rechnungen', body, session: s, path: '/rechnungen', wide: true, ...flash(req) }))
   })
 
+  app.post('/rechnungen/absender', (req, res) => {
+    const to = invBack(req.body.zurueck)
+    const wert = ['business', 'private', 'mixed', 'ask'].includes(req.body.wert) ? req.body.wert : ''
+    if (!wert) return back(res, to, { err: 'Unbekannte Auswahl.' })
+    try {
+      const key = String(req.body.key || '').slice(0, 200)
+      assignSender(key, wert)
+      if (wert === 'private' && autoPrivateMode(getConfig()) !== 'off') runOnce('Absender privat zugeordnet').catch(() => {})
+      back(res, to, { msg: wert === 'business' ? `${key}: geschäftlich – offene Rechnungen umgestellt.` : wert === 'private' ? `${key}: privat – offene Rechnungen werden gleich in den Privat-Ordner gelegt.` : wert === 'mixed' ? `${key}: gemischt – jede Rechnung wird einzeln geprüft.` : `${key}: wieder in der Liste.` })
+    } catch (e) { back(res, to, { err: errText(e) }) }
+  })
   const invBack = (v, a) => withAnchor(safeLocal(v, '/rechnungen', '/rechnungen').replace(/[?&](ok|fehler)=[^&]*/g, ''), a)
   app.post('/rechnungen/aktion', async (req, res) => {
     const ids = [].concat(req.body.ids || []).map(x => int(x, 1, 1e12, 0)).filter(Boolean).slice(0, 300)

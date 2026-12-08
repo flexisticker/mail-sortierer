@@ -286,3 +286,12 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
   für die KI (`categoriesFor`) + Prompt-Zeile; gewerblich → Prompt-Zeile. CSS `.grid2`. Getestet (GreenMail mit 2 Postfächern + Mocks + Playwright): privates Postfach → privat abgelegt,
   „PLA“ aus privatem Postfach → geschäftlich, Absender-Domain → geschäftlich, „Kita“ → privat, neues Stichwort stuft offene um, KI-Enum ohne Kunden im privaten Postfach, 1280/390 px.
   **Nicht getestet:** echte Postfächer/Belege, Qualität der Sortier-KI mit eingeschränkten Ordnern.
+- **2.13.0 (08.12.2026): Absender zuordnen** (Wunsch Michael: Liste der Rechnungsabsender, die die Automatik nicht sicher privat/geschäftlich zuordnen konnte, mit Zuordnung von Hand).
+  `invoice.js`: `senderKeyOf(addr)` (Domain, bei Freemail die Adresse), `unclearSenders()` = Mail-Rechnungen (ohne noinvoice/order/duplicate/blocked) je Absender gruppiert,
+  unklar = mind. eine „zu prüfen“ (suggestion check) oder geschäftlich **und** privat gemischt; ausgenommen: schon in businessSenders/privateSenders und kv `invoiceMixedSenders`.
+  `assignSender(key, kind)`: business|private → in die Absender-Liste der Merkmale (Gegenliste bereinigt), offene Rechnungen des Absenders sofort umgestellt (hint „Absender … ist bei dir
+  als … eingetragen“; privat nicht bei eigener Marke), danach `applyRulesToOpen`; mixed → kv (jede Rechnung einzeln prüfen, verschwindet aus der Liste); ask → aus kv zurück.
+  `web.js`: Reiter „🏷 Absender zuordnen (n)“ (`/rechnungen?bereich=absender`, Tabelle mit Name, Domain/Adresse, Beispiele, Anzahl/Summe, zuletzt, bisher), Knöpfe Geschäftlich/Privat/Gemischt,
+  Abschnitt „gemischt“ mit „zurücknehmen“, Route `POST /rechnungen/absender {key, wert}` (needFeature invoices, CSRF wie alle Formulare; bei privat + autoPrivate → runOnce).
+  Scans haben keinen Absender und stehen nicht in der Liste. Getestet (GreenMail + Mocks + Playwright 1280/iPhone 13): irgendwer.de (zu prüfen) → Privat → Liste + Vorschlag privat,
+  amazon.de (gemischt) → Gemischt → aus der Liste, zurücknehmen → wieder drin, kein Überlauf. **Nicht getestet:** echte Rechnungsbestände.
