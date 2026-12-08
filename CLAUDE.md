@@ -263,3 +263,16 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
   (Reiter Zu prüfen, wird nicht erneut automatisch abgelegt). Getestet (GreenMail + Ollama-Mock + Playwright 1280/iPhone 13): Netflix automatisch privat, Doch geschäftlich →
   nächste Netflix-Rechnung geschäftlich, Privat/Wieder öffnen, Modus learned lässt unbekannten Absender offen, all legt ab, Umzug Jahr → Monat, Reiter + Zahlen, kein Überlauf.
   **Nicht getestet:** echtes Alfahosting, echte Ollama-Qualität bei „zuordnung“ (mit „all“ entscheidet die KI – im Zweifel auf learned stellen).
+- **2.11.0 (08.12.2026): Erst nach dem Lesen einsortieren** (Wunsch Michael: Kundenanfragen/Kontaktformular erst nach dem Lesen, antrainierbar). `src/readfirst.js`:
+  `waitsForRead({from_addr, decision}, cfg)` = Absender-Einstellung (kv `readFirst`, `m:<adresse>` › `d:<domain>` ohne Freemail, `wait` true/false) › Ordner-Schalter
+  `category.afterRead` (Standard nur **Kunden** an; nie inbox/spam/verdacht). Worker: ungelesene Mail (`readMessages` liefert jetzt `seen` + `reply_to`) mit wait → `planned` +
+  Spalte `mails.wait_read = 1`, Grund „📖 wartet, bis du sie gelesen hast (…)“, bleibt im Posteingang; jeder scharfe Durchlauf prüft wartende (gelesen per IMAP-SEARCH SEEN oder
+  Einstellung nicht mehr wartend → `wait_read 0` → normal verschieben). Gelesene neue Mails gehen sofort. Globales `sorting.onlySeen` bleibt unverändert davor.
+  **Kontaktformular:** Mail von eigener Adresse mit fremder Reply-To wird nicht mehr als „eigene Adresse“ im Posteingang gelassen, sondern normal eingeordnet (KI-Hinweis
+  „vermutlich Kontaktformular“, Kontaktliste über Reply-To), Prompt-Regel „Kontaktformular = kunden“, Kunden-Beschreibung erwähnt das Formular.
+  **Antrainieren:** Sortier-Liste je Zeile „📖 erst nach Lesen“ / „⚡ sofort“ (`POST /mails/lesen-zuerst {absender, wert lesen|sofort, umfang m|d}`; „sofort“ gibt wartende
+  Mails des Absenders frei + runOnce), Gelernt → „📖 Erst nach dem Lesen einsortieren“ (Liste, vergessen `POST /gelernt/lesen-zuerst/vergessen`, von Hand eintragen auch Domain),
+  Einstellungen → Ordner Haken je Ordner (`read_<id>`), Pill „📖 nach dem Lesen“, Status-Pill „📖 wartet aufs Lesen“.
+  Getestet (GreenMail + Ollama-Mock + Playwright 1280/iPhone 13): Anfrage + Formular warten, Newsletter geht; Anfrage gelesen → Kunden; Training Newsletter wartet / Formular-Adresse
+  sofort gibt frei; Kunden-Haken aus → wartende gehen; Knöpfe, Gelernt-Liste, Domain-Eintrag, Ordner-Haken, kein Überlauf. **Nicht getestet:** echtes Alfahosting/Outlook
+  (Gelesen-Markierung kommt dort per IMAP \Seen an – Vorschaufenster in Outlook markiert evtl. schon nach Sekunden als gelesen), echtes WordPress-Formular (Reply-To gesetzt?).

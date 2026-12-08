@@ -89,7 +89,7 @@ export async function readMessages (client, uids) {
   const out = []
   if (!uids.length) return out
   const msgs = await client.fetchAll(uids, {
-    uid: true, envelope: true, bodyStructure: true, internalDate: true, size: true,
+    uid: true, envelope: true, bodyStructure: true, internalDate: true, size: true, flags: true,
     headers: ['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-auto-response-suppress'],
     source: { start: 0, maxLength: READ_BYTES }
   }, { uid: true })
@@ -134,6 +134,8 @@ export async function readMessages (client, uids) {
       snippet: cleanText(text).slice(0, SNIPPET),
       hints: hints.join('; '),
       attNames: att,
+      seen: !!(m.flags && m.flags.has('\\Seen')),
+      reply_to: String(((m.envelope && m.envelope.replyTo) || [])[0]?.address || '').toLowerCase().slice(0, 200),
       // nur für die Prüfung im Speicher, wird nicht gespeichert
       _headers: parsed ? parsed.headers : new Map(),
       _html: parsed && parsed.html ? String(parsed.html).slice(0, 400000) : '',

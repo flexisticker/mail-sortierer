@@ -25,6 +25,7 @@ import { collecting, getInvoice, toAccounting, markPrivate, markBusiness, autoPr
 import { withClient, listFolders } from './imap.js'
 import { parseDnsServers, systemDnsServers, testBlocklists } from './security.js'
 import { cleanupCfg, requestEmpty } from './cleanup.js'
+import { waitsForRead, setReadFirst, forgetReadFirst, listReadFirst } from './readfirst.js'
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
 
@@ -276,6 +277,7 @@ export function createApp () {
     const quelle = String(req.query.quelle || '')
     const konto = String(req.query.postfach || '')
     const q = String(req.query.q || '').trim().slice(0, 100)
+    const readFirstOf = (r) => waitsForRead(r, cfg).wait
     const accounts = listAccounts()
     const accName = Object.fromEntries(accounts.map(a => [a.id, accountLabel(a)]))
     const pageNo = int(req.query.seite, 1, 10000, 1)
@@ -314,13 +316,14 @@ export function createApp () {
           <div class="subj">${esc(r.subject || '(ohne Betreff)')}</div>
           ${r.snippet ? `<details><summary>Text</summary><div class="snip">${esc(String(r.snippet).slice(0, 700))}</div></details>` : ''}</td>
         <td><span class="pill cat">${esc(targetLabel(r.decision, cfg))}</span>
-          <span class="pill st">${esc(STATUS_LABEL[r.status] || r.status)}</span>
+          <span class="pill st">${r.status === 'planned' && r.wait_read ? '📖 wartet aufs Lesen' : esc(STATUS_LABEL[r.status] || r.status)}</span>
           <div class="muted small">${esc(SOURCE_LABEL[r.source] || r.source || '')}${r.confidence != null && r.source === 'ki' ? ` · ${r.confidence} %` : ''}${r.reason ? ' · ' + esc(r.reason) : ''}</div>
           ${r.error ? `<div class="bad small">${esc(r.error)}</div>` : ''}
           ${riskBox(r)}</td>
         <td class="nowrap">${r.status === 'gone' || (r.status === 'deleted' && !r.folder) ? '' : `<form method="post" action="/mails/${r.id}/korrektur" class="inline">${csrf(s)}${anchor(rows, i, 'm')}<input type="hidden" name="zurueck" value="${esc(here)}">
             <select name="target" aria-label="Richtiger Ordner">${options(targets, r.decision)}</select><button class="btn sm">Ändern</button></form>
           ${(r.decision === 'verdacht' || r.decision === 'spam') && r.status !== 'gone' ? `<form method="post" action="/mails/${r.id}/korrektur" class="inline">${csrf(s)}${anchor(rows, i, 'm')}<input type="hidden" name="zurueck" value="${esc(here)}"><input type="hidden" name="target" value="inbox"><input type="hidden" name="harmlos" value="1"><button class="btn sm" data-confirm="Absender ${esc(r.from_addr)} als vertrauenswürdig merken? Die Mail wird sofort neu eingeordnet.">ist harmlos</button></form>` : ''}
+          ${r.from_addr && !['spam', 'verdacht'].includes(r.decision) && r.status !== 'gone' ? (() => { const rf = readFirstOf(r); return `<form method="post" action="/mails/lesen-zuerst" class="inline">${csrf(s)}${anchor(rows, i, 'm')}<input type="hidden" name="zurueck" value="${esc(here)}"><input type="hidden" name="absender" value="${esc(r.from_addr)}">${rf ? '<input type="hidden" name="wert" value="sofort"><button class="btn sm ghost" title="Mails dieses Absenders wieder sofort einsortieren, auch ungelesen">⚡ sofort</button>' : '<input type="hidden" name="wert" value="lesen"><button class="btn sm ghost" title="Mails dieses Absenders bleiben im Posteingang, bis du sie gelesen hast">📖 erst nach Lesen</button>'}</form>` })() : ''}
           ${['planned', 'moved', 'kept'].includes(r.status) && r.source !== 'correction' && r.source !== 'security' ? `<form method="post" action="/mails/${r.id}/passt" class="inline">${csrf(s)}${anchor(rows, i, 'm')}<input type="hidden" name="zurueck" value="${esc(here)}"><button class="btn sm ghost" title="Richtig – zählt für eine feste Regel">passt</button></form>` : ''}`}</td>
       </tr>`).join('') || '<tr><td colspan="5" class="muted">Keine Mails.</td></tr>'}
       </tbody></table></div>
@@ -436,6 +439,22 @@ export function createApp () {
         <button class="btn primary">Anlegen</button></form>
     </section>
 
+    <section class="card" id="lesen-zuerst"><h2>📖 Erst nach dem Lesen einsortieren</h2>
+      <p class="muted">Diese Mails bleiben ungelesen im Posteingang und wandern erst in ihren Ordner, wenn du sie gelesen hast. Gilt für alle Ordner mit „📖 erst nach dem Lesen“
+        (${cfg.categories.filter(c => c.afterRead && !c.off).map(c => esc(c.name)).join(', ') || 'zurzeit keiner'} – <a href="/einstellungen#ordner">ändern</a>) und für die Absender hier.
+        Antrainieren: in der Sortier-Liste bei einer Mail „📖 erst nach Lesen“ bzw. „⚡ sofort“ – oder hier eintragen. Kontaktformulare der eigenen Webseite erkennt Postwart an der Antwort-Adresse und ordnet sie wie Kundenanfragen ein.</p>
+      <div class="table-wrap"><table class="tbl"><thead><tr><th>Absender / Domain</th><th>Gilt</th><th></th></tr></thead><tbody>
+      ${listReadFirst().map(x => `<tr><td>${x.kind === 'd' ? '<span class="pill">Domain</span> ' : ''}${esc(x.value)}</td>
+        <td>${x.wait ? '<span class="pill info">📖 erst nach dem Lesen</span>' : '<span class="pill">⚡ sofort einsortieren</span>'} <span class="muted small">${fmtDate(x.at)}</span></td>
+        <td><form method="post" action="/gelernt/lesen-zuerst/vergessen" class="inline">${csrf(s)}<input type="hidden" name="key" value="${esc(x.key)}"><button class="btn sm ghost">vergessen</button></form></td></tr>`).join('') || '<tr><td colspan="3" class="muted">Noch keine Absender – es gelten nur die Ordner-Einstellungen.</td></tr>'}
+      </tbody></table></div>
+      <form method="post" action="/mails/lesen-zuerst" class="row wrap">${csrf(s)}<input type="hidden" name="zurueck" value="/gelernt#lesen-zuerst">
+        <input name="absender" required placeholder="name@firma.de" maxlength="200" aria-label="Absender">
+        <select name="umfang" aria-label="Umfang"><option value="m">nur diese Adresse</option><option value="d">ganze Domain</option></select>
+        <select name="wert" aria-label="Verhalten"><option value="lesen">📖 erst nach dem Lesen</option><option value="sofort">⚡ sofort einsortieren</option></select>
+        <button class="btn primary">Merken</button></form>
+    </section>
+
     <section class="card"><h2>Bekannte Kontakte</h2>
       <p class="muted">Mails von bekannten Kunden landen immer in „${esc(targetLabel('kunden', cfg))}“. Bei Lieferanten bekommt die KI den Hinweis und entscheidet zwischen Lieferant und Rechnung. Einfügen: eine Liste mit E-Mail-Adressen oder eine CSV-Datei (z. B. Kundenliste aus Vedly) – erkannt wird jede Spalte mit E-Mail-Adressen.</p>
       <p>${contacts.map(c => `${esc(targetLabel(c.target, cfg))}: <b>${c.n}</b>`).join(' · ') || 'Noch keine Kontakte.'}</p>
@@ -525,6 +544,29 @@ export function createApp () {
     } catch (e) { db.exec('ROLLBACK'); return back(res, '/gelernt', { err: errText(e) }) }
     log('info', `${n} Kontakte als ${targetLabel(target)} übernommen`)
     back(res, '/gelernt', { msg: `${n} Adressen übernommen.` })
+  })
+  // „Erst nach dem Lesen“ antrainieren (Sortier-Liste, Gelernt)
+  app.post('/mails/lesen-zuerst', (req, res) => {
+    const to = safeLocal(req.body.zurueck, '/mails', '/')
+    const wait = req.body.wert === 'lesen'
+    try {
+      const addr = String(req.body.absender || '').trim().toLowerCase()
+      const key = setReadFirst(addr, wait, req.body.umfang === 'd' ? 'd' : 'm')
+      // Schon wartende Mails dieses Absenders: bei „sofort“ beim nächsten Durchlauf einsortieren
+      if (!wait) {
+        const dom = addr.split('@')[1]
+        const rows = db.prepare("SELECT id, from_addr FROM mails WHERE status = 'planned' AND wait_read = 1").all()
+          .filter(r => key.startsWith('d:') ? String(r.from_addr).toLowerCase().endsWith('@' + dom) : String(r.from_addr).toLowerCase() === addr)
+        for (const r of rows) db.prepare("UPDATE mails SET wait_read = 0, reason = 'sofort einsortieren (von dir eingestellt)', updated_at = ? WHERE id = ?").run(now(), r.id)
+        if (rows.length) runOnce('erst nach dem Lesen geändert').catch(() => {})
+      }
+      log('info', `Erst nach dem Lesen: ${key.slice(2)} → ${wait ? 'erst nach dem Lesen' : 'sofort'}`)
+      back(res, withAnchor(to, req.body.anker), { msg: wait ? `${key.slice(2)}: Mails bleiben ungelesen im Posteingang, bis du sie gelesen hast.` : `${key.slice(2)}: Mails werden sofort einsortiert.` })
+    } catch (e) { back(res, to, { err: errText(e) }) }
+  })
+  app.post('/gelernt/lesen-zuerst/vergessen', (req, res) => {
+    forgetReadFirst(String(req.body.key || '').slice(0, 220))
+    back(res, '/gelernt#lesen-zuerst', { msg: 'Vergessen.' })
   })
   app.post('/kontakte/loeschen', (req, res) => {
     const r = db.prepare('DELETE FROM contacts WHERE target = ?').run(String(req.body.target || ''))
@@ -827,6 +869,7 @@ export function createApp () {
     <section class="card" id="sortieren" data-group="sortieren"><h2>Sortieren</h2>
       <form method="post" action="/einstellungen/sortieren" class="form">${csrf(s)}
         <label class="check"><input type="checkbox" name="onlySeen" value="1"${chk(cfg.sorting.onlySeen)}> <span><b>Nur gelesene Mails einsortieren</b> – ungelesene bleiben im Posteingang, bis du sie gelesen hast. Auf Gefahr geprüft werden sie trotzdem sofort.</span></label>
+        <p class="muted small">Nur für bestimmte Mails (z. B. Kundenanfragen, Kontaktformular): bei den Ordnern „📖 erst nach dem Lesen einsortieren“ anhaken (<a href="/einstellungen#ordner">Ordner</a>) oder je Absender antrainieren (<a href="/gelernt#lesen-zuerst">Gelernt</a>).</p>
         <p class="muted small">Gefährliche Mails (Phishing, Betrug, gefährliche Anhänge):</p>
         <label class="check"><input type="radio" name="danger" value="mark"${cfg.sorting.danger === 'mark' ? ' checked' : ''}> <span><b>Nur markieren</b> – bleiben im Posteingang, bekommen ein Fähnchen und das Schlagwort „Phishing“. Nichts verschwindet.</span></label>
         <label class="check"><input type="radio" name="danger" value="move"${cfg.sorting.danger !== 'mark' ? ' checked' : ''}> <span><b>Markieren und verschieben</b> nach „${esc(targetLabel('verdacht', cfg))}“.</span></label>
@@ -861,11 +904,12 @@ export function createApp () {
       <p class="muted">Die Ordner liegen unter „${esc(cfg.root)}“ in jedem Postfach und erscheinen in Outlook. Die Beschreibung ist das, was die KI über den Ordner weiß – je genauer, desto besser. Wird ein Name geändert, legt Postwart einen neuen Ordner an; der alte bleibt (in Outlook umbenennen oder löschen).</p>
       <form method="post" action="/einstellungen/ordner" class="form">${csrf(s)}
         <label>Hauptordner<input name="root" value="${esc(cfg.root)}" maxlength="60" required></label>
-        ${cfg.categories.map(c => `<details class="cat"><summary><b>${esc(c.name)}</b>${c.custom ? ' <span class="pill">eigener Ordner</span>' : ''}${c.system ? ' <span class="pill warn">Sicherheit</span>' : ''}${c.off ? ' <span class="pill">nicht verwendet</span>' : ''}<span class="cat-desc muted small">${esc(c.desc)}</span></summary>
+        ${cfg.categories.map(c => `<details class="cat"><summary><b>${esc(c.name)}</b>${c.custom ? ' <span class="pill">eigener Ordner</span>' : ''}${c.system ? ' <span class="pill warn">Sicherheit</span>' : ''}${c.off ? ' <span class="pill">nicht verwendet</span>' : ''}${c.afterRead && !c.off ? ' <span class="pill info">📖 nach dem Lesen</span>' : ''}<span class="cat-desc muted small">${esc(c.desc)}</span></summary>
           <label>Name<input name="name_${c.id}" value="${esc(c.name)}" maxlength="60" required></label>
           ${c.system ? `<p class="muted small">${esc(c.desc)} Diesen Ordner füllt nur die Sicherheitsprüfung (Einstellungen → Sicherheit), nie die KI.</p>`
             : `<label>Beschreibung für die KI – was gehört hier rein?<textarea name="desc_${c.id}" rows="2" maxlength="600">${esc(c.desc)}</textarea></label>
           <div class="row wrap"><label class="check"><input type="checkbox" name="off_${c.id}" value="1"${chk(c.off)}> nicht verwenden</label>
+          <label class="check" title="Ungelesene Mails dieses Ordners bleiben im Posteingang und wandern erst, wenn du sie gelesen hast"><input type="checkbox" name="read_${c.id}" value="1"${chk(c.afterRead)}> 📖 erst nach dem Lesen einsortieren</label>
           ${c.custom ? `<label class="check"><input type="checkbox" name="del_${c.id}" value="1"> Ordner entfernen</label>` : ''}</div>`}</details>`).join('')}
         <div class="row"><button class="btn primary">Speichern</button><button class="btn ghost" name="reset" value="1" data-confirm="Namen und Beschreibungen der festen Ordner auf die Vorgaben zurücksetzen? Eigene Ordner bleiben.">Vorgaben</button></div>
       </form>
@@ -1057,7 +1101,8 @@ export function createApp () {
     const cats = cfg.categories.filter(c => !(c.custom && b['del_' + c.id] === '1')).map(c => ({
       id: c.id, name: cleanFolderName(b['name_' + c.id]) || c.name,
       desc: c.system ? c.desc : String(b['desc_' + c.id] ?? c.desc).slice(0, 600),
-      off: c.system ? false : b['off_' + c.id] === '1'
+      off: c.system ? false : b['off_' + c.id] === '1',
+      afterRead: c.system ? false : b['read_' + c.id] === '1'
     }))
     const names = cats.map(c => c.name.toLowerCase())
     if (new Set(names).size !== names.length) return back(res, '/einstellungen#ordner', { err: 'Zwei Ordner haben denselben Namen.' })

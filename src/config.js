@@ -8,7 +8,7 @@ export const PLATFORM = process.env.APP_PLATFORM || (process.platform === 'win32
 
 // Kategorien = Unterordner von „Sortiert“. id bleibt fest (Regeln/Beispiele zeigen darauf), Name/Beschreibung änderbar.
 export const DEFAULT_CATEGORIES = [
-  { id: 'kunden', name: 'Kunden', desc: 'Anfragen, Aufträge, Rückfragen, Freigaben und Reklamationen von Kunden (echte Personen oder Firmen, die bei uns bestellen oder bestellen wollen).' },
+  { id: 'kunden', name: 'Kunden', desc: 'Anfragen, Aufträge, Rückfragen, Freigaben und Reklamationen von Kunden (echte Personen oder Firmen, die bei uns bestellen oder bestellen wollen), auch Anfragen über das Kontaktformular der eigenen Webseite.', afterRead: true },
   { id: 'lieferanten', name: 'Lieferanten', desc: 'Mails von Lieferanten und Dienstleistern: Angebote, Bestell- und Auftragsbestätigungen, Lieferinfos, Rückfragen zu unseren Bestellungen.' },
   { id: 'rechnungen', name: 'Rechnungen und Zahlungen', desc: 'Rechnungen, Gutschriften, Mahnungen, Zahlungseingänge, Kontoauszüge, PayPal-/Bank-Zahlungsmeldungen, Abbuchungen und Abo-Rechnungen.' },
   { id: 'versand', name: 'Versand und Shop', desc: 'Sendungsverfolgung und Paketdienste (DHL, DPD, UPS, Sendcloud), Bestellbenachrichtigungen aus Shops und Marktplätzen (eBay, WooCommerce, Amazon) über Verkäufe.' },
@@ -98,10 +98,10 @@ export function getConfig () {
   const savedCats = Array.isArray(c.categories) ? c.categories : []
   const fixed = DEFAULT_CATEGORIES.map(d => {
     const s = savedCats.find(x => x.id === d.id) || {}
-    return { id: d.id, name: cleanFolderName(s.name) || d.name, desc: String(s.desc || d.desc).slice(0, 600), off: d.system ? false : !!s.off, system: !!d.system }
+    return { id: d.id, name: cleanFolderName(s.name) || d.name, desc: String(s.desc || d.desc).slice(0, 600), off: d.system ? false : !!s.off, system: !!d.system, afterRead: d.system ? false : (typeof s.afterRead === 'boolean' ? s.afterRead : !!d.afterRead) }
   })
   const custom = savedCats.filter(x => x && /^c_[a-z0-9]{4,16}$/.test(x.id) && cleanFolderName(x.name))
-    .map(x => ({ id: x.id, name: cleanFolderName(x.name), desc: String(x.desc || '').slice(0, 600), off: !!x.off, custom: true }))
+    .map(x => ({ id: x.id, name: cleanFolderName(x.name), desc: String(x.desc || '').slice(0, 600), off: !!x.off, custom: true, afterRead: !!x.afterRead }))
   c.categories = [...fixed.filter(x => !x.system), ...custom, ...fixed.filter(x => x.system)]
   return c
 }

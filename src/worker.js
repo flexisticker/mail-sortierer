@@ -9,6 +9,7 @@ import { classify } from './classify.js'
 import { usableServers } from './ollama.js'
 import { recordCorrection, addExample, learnSender, isTrusted, isKnown, trustSender } from './learn.js'
 import { phishCheck, brandList, blocklistCheck, senderIp, pdfRisk } from './security.js'
+import { waitsForRead } from './readfirst.js'
 import { handleMailInvoice, processScans, collecting, dropForMail, applyNoDoc, applyOrders, applyAutoPrivate } from './invoice.js'
 import { licensedFull } from './license.js'
 import { cleanupAccount } from './cleanup.js'
@@ -173,6 +174,14 @@ async function processInbox (ctx, acc, client, cfg, map, stats, started, budget)
           stats.kept++; stats.marked = (stats.marked || 0) + 1
           continue
         }
+        // Erst nach dem Lesen (z. B. Kundenanfragen): ungelesen → vormerken und im Posteingang lassen
+        const wr = m.seen ? { wait: false } : waitsForRead({ from_addr: m.from_addr, decision: d.decision }, cfg)
+        if (wr.wait) {
+          const r = insert(acc, m, { ...d, reason: `📖 wartet, bis du sie gelesen hast (${wr.why})${d.reason ? ' · ' + d.reason : ''}` }, 'planned', 'INBOX', uv)
+          upd(r.id, { wait_read: 1 })
+          stats.waiting = (stats.waiting || 0) + 1
+          continue
+        }
         const r = insert(acc, m, d, 'planned', 'INBOX', uv)
         if (acc.mode === 'live') await moveRecord(ctx, acc, client, r, map, stats)
         else stats.planned++
@@ -180,7 +189,15 @@ async function processInbox (ctx, acc, client, cfg, map, stats, started, budget)
     }
 
     if (acc.mode === 'live') {
-      const open = db.prepare("SELECT * FROM mails WHERE account_id = ? AND status = 'planned' AND folder = 'INBOX' AND uidvalidity = ? ORDER BY id DESC LIMIT ?").all(acc.id, uv, budget * 2)
+      // Wartende: gelesen (oder Einstellung nicht mehr „erst nach dem Lesen“) → jetzt einsortieren
+      const waiting = db.prepare("SELECT * FROM mails WHERE account_id = ? AND status = 'planned' AND wait_read = 1 AND folder = 'INBOX' AND uidvalidity = ? ORDER BY id DESC LIMIT 1000").all(acc.id, uv)
+      if (waiting.length) {
+        const seen = new Set((await client.search({ seen: true }, { uid: true })) || [])
+        for (const r of waiting) {
+          if (seen.has(r.uid) || !waitsForRead(r, cfg).wait) upd(r.id, { wait_read: 0, reason: String(r.reason || '').replace(/^📖 wartet[^)]*\)( · )?/, seen.has(r.uid) ? 'gelesen · ' : '') })
+        }
+      }
+      const open = db.prepare("SELECT * FROM mails WHERE account_id = ? AND status = 'planned' AND wait_read = 0 AND folder = 'INBOX' AND uidvalidity = ? ORDER BY id DESC LIMIT ?").all(acc.id, uv, budget * 2)
       for (const r of open) {
         if (Date.now() - started > MAX_RUN_MS) break
         await moveRecord(ctx, acc, client, r, map, stats)
@@ -367,7 +384,7 @@ async function run (why) {
       try { await processScans(ctx, total) } catch (e) { failed = 'Scanner: ' + e.message; log('error', failed) }
     }
     const msg = `Durchlauf (${why}): ${total.read} gelesen, ${total.moved} verschoben, ${total.planned} im Probelauf vorgemerkt, ${total.kept} bleiben im Posteingang, ${total.corrections} Korrekturen` +
-      (total.invoices ? `, ${total.invoices} Rechnungen` : '') + (total.suspicious ? `, ${total.suspicious} verdächtig` : '') + (total.marked ? `, ${total.marked} als gefährlich markiert` : '') + (total.spam ? `, ${total.spam} Spam` : '') + (total.scans ? `, ${total.scans} Scans` : '') + (total.deleted ? `, ${total.deleted} aufgeräumt` : '') + (total.errors ? `, ${total.errors} Fehler` : '') + (total.left > 0 ? `, ${total.left} warten noch` : '')
+      (total.invoices ? `, ${total.invoices} Rechnungen` : '') + (total.suspicious ? `, ${total.suspicious} verdächtig` : '') + (total.marked ? `, ${total.marked} als gefährlich markiert` : '') + (total.waiting ? `, ${total.waiting} warten aufs Lesen` : '') + (total.spam ? `, ${total.spam} Spam` : '') + (total.scans ? `, ${total.scans} Scans` : '') + (total.deleted ? `, ${total.deleted} aufgeräumt` : '') + (total.errors ? `, ${total.errors} Fehler` : '') + (total.left > 0 ? `, ${total.left} warten noch` : '')
     if (total.read || total.moved || total.corrections || total.errors || total.scans || total.deleted) log(total.errors ? 'warn' : 'info', msg)
     setStatus({ running: false, lastEnd: now(), lastOk: failed ? undefined : now(), lastError: failed || total.scanError || null, dnsWarning: total.dnsWarning || null, last: total, backlogLeft: total.left })
   } catch (e) {

@@ -33,6 +33,7 @@ function systemPrompt (cfg) {
     '',
     'Regeln:',
     '- Eine Mail von einem echten Kunden ist immer „kunden“, auch wenn sie eine Rechnung oder Zahlung erwähnt.',
+    '- Anfragen über das Kontaktformular der eigenen Webseite (z. B. „Neue Nachricht über das Kontaktformular“, WordPress/WPForms/Contact Form 7) sind „kunden“.',
     '- Rechnungen und Zahlungsbelege von Lieferanten, Dienstleistern oder Abos sind „rechnungen“.',
     '- Bei Zweifeln „posteingang“ wählen oder eine niedrige Sicherheit angeben. Lieber liegen lassen als falsch einsortieren.',
     '- „ausmisten“ nur für eindeutig wertlose Mails.',
@@ -56,15 +57,18 @@ function describe (mail, extra = []) {
 
 export async function classify (mail, cfg, opts = {}) {
   const own = ownAddresses(cfg)
-  if (mail.from_addr && own.includes(mail.from_addr)) {
+  // Kontaktformular der eigenen Webseite: kommt oft von der eigenen Adresse, die Antwort geht aber an den Kunden → normal einordnen
+  const viaForm = mail.from_addr && own.includes(mail.from_addr) && mail.reply_to && !own.includes(mail.reply_to)
+  if (mail.from_addr && own.includes(mail.from_addr) && !viaForm) {
     return { decision: 'inbox', source: 'own', confidence: 100, reason: 'eigene Adresse' }
   }
   const rule = ruleFor(mail)
   if (rule && (rule.target === 'inbox' || (categoryById(rule.target, cfg) && !categoryById(rule.target, cfg).off))) {
     return { decision: rule.target, source: 'rule', confidence: 100, reason: rule.kind === 'sender' ? 'Regel für diesen Absender' : `Regel für ${rule.value}` }
   }
-  const contact = contactFor(mail.from_addr)
+  const contact = contactFor(viaForm ? mail.reply_to : mail.from_addr)
   const extra = []
+  if (viaForm) extra.push(`Hinweis: von der eigenen Adresse verschickt, Antwort geht an ${mail.reply_to} – vermutlich Kontaktformular der Webseite`)
   if (contact && contact.target === 'kunden' && !categoryById('kunden', cfg).off) {
     return { decision: 'kunden', source: 'contact', confidence: 100, reason: 'bekannter Kunde' + (contact.name ? ` (${contact.name})` : '') }
   }
