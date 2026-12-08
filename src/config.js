@@ -25,7 +25,8 @@ export const DEFAULT_CONFIG = {
   invoices: {
     accountId: 0,            // Sammel-Postfach (z. B. rechnung@firma.de); 0 = Rechnungen nicht sammeln
     root: 'Rechnungen',      // Rechnungen/2026/2026-11
-    privateName: 'Privat',   // Rechnungen/Privat/2026
+    privateName: 'Privat',   // Rechnungen/Privat/2026/2026-11
+    autoPrivate: 'all',      // erkannte private Rechnungen gleich ablegen: off | learned (nur bekannte Absender) | all (auch KI-Einschätzung)
     noInvoiceName: 'Keine Rechnung',
     orderName: 'Auftragsbestätigungen', // Rechnungen/Auftragsbestätigungen/2026
     flagOpen: true,          // offene Rechnungen in Outlook mit Fähnchen

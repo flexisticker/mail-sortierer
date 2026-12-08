@@ -301,6 +301,22 @@ export function orderParts (cfg, ym) {
 export function monthParts (cfg, ym) {
   return [cfg.invoices.root || 'Rechnungen', ym.slice(0, 4), ym]
 }
+// Private Rechnungen wie die geschäftlichen nach Jahr und Monat: Rechnungen/Privat/2026/2026-11
+export function privateParts (cfg, ym) {
+  return [cfg.invoices.root || 'Rechnungen', cfg.invoices.privateName || 'Privat', ym.slice(0, 4), ym]
+}
+
+// Automatisch privat ablegen? off = nie, learned = nur was bei Absender/Lieferant schon privat war, all = auch die Einschätzung der KI
+export const AUTO_PRIVATE = ['off', 'learned', 'all']
+export function autoPrivateMode (cfg) {
+  const m = cfg.invoices.autoPrivate
+  return AUTO_PRIVATE.includes(m) ? m : 'all'
+}
+function autoPrivate (cfg, { suggestion, learned, order }) {
+  if (order || suggestion !== 'private') return false
+  const m = autoPrivateMode(cfg)
+  return m === 'all' || (m === 'learned' && learned)
+}
 
 function findDuplicate (hash, key) {
   if (hash) {
@@ -362,7 +378,7 @@ export async function analyze (cfg, { source, pdf, pdfName, from, subject, mailD
   if (alias) {
     if (alias.supplier) info.supplier = alias.supplier
     if (!info.brand && alias.brand) { info.brand = alias.brand; info.reason = 'wie bisher bei diesem Absender' }
-    if (!info.brand && alias.private) { info.assignment = 'privat'; info.reason = 'bisher immer privat' }
+    if (!info.brand && alias.private) { info.assignment = 'privat'; info.reason = 'bisher immer privat'; info.privateLearned = true }
   }
   if (!info.brand && k && k.assignment === 'firma' && (!alias || !alias.private)) info.brand = k.company
   // Sicherheit: riskante PDF/Anhänge → Beleg gesperrt
@@ -375,11 +391,11 @@ export async function analyze (cfg, { source, pdf, pdfName, from, subject, mailD
 function insertInvoice (f) {
   const t = now()
   const r = db.prepare(`INSERT INTO invoices (source, account_id, mail_id, msgid, from_addr, subject, supplier, number, inv_date, amount, currency, einvoice,
-    file, file_name, file_hash, xml_file, dedupe, folder, uid, same_message, suggestion, hint, status, created_at, updated_at, brand, risk, content, text_snippet)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    file, file_name, file_hash, xml_file, dedupe, folder, uid, same_message, suggestion, hint, status, created_at, updated_at, brand, risk, content, text_snippet, decided_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(f.source, f.account_id ?? null, f.mail_id ?? null, f.msgid ?? null, f.from_addr ?? null, f.subject ?? null, f.supplier || '', f.number || '', f.inv_date || '',
       f.amount ?? null, f.currency || 'EUR', f.einvoice || '', f.file ?? null, f.file_name ?? null, f.file_hash ?? null, f.xml_file ?? null, f.dedupe ?? null,
-      f.folder ?? null, f.uid ?? null, f.same_message ? 1 : 0, f.suggestion ?? null, f.hint ?? null, f.status, t, t, f.brand || null, f.risk ? JSON.stringify(f.risk) : null, f.content || null, f.text_snippet || null)
+      f.folder ?? null, f.uid ?? null, f.same_message ? 1 : 0, f.suggestion ?? null, f.hint ?? null, f.status, t, t, f.brand || null, f.risk ? JSON.stringify(f.risk) : null, f.content || null, f.text_snippet || null, f.decided_at || null)
   return byId.get(Number(r.lastInsertRowid))
 }
 
@@ -397,9 +413,10 @@ function storeDocs (info) {
 function suggestionFor (info, from) {
   if (info.brand) return 'business'
   const learned = learnedSuggestion(supplierKey(info.supplier, from))
-  if (learned) return learned
+  if (learned) { if (learned === 'private') info.privateLearned = true; return learned }
   return info.assignment === 'firma' ? 'business' : info.assignment === 'privat' ? 'private' : 'check'
 }
+const autoHint = (info) => 'automatisch privat – ' + (info.privateLearned ? 'bisher immer privat' : (info.reason || 'Einschätzung der KI'))
 
 // ---------- Mail im Posteingang eines Postfachs ist eine Rechnung ----------
 // Rückgabe { folder, uid } wenn die Mail selbst (im Sammel-Postfach) in den Monatsordner verschoben wurde, sonst null.
@@ -433,12 +450,14 @@ export async function handleMailInvoice (ctx, acc, rec, client) {
     log('info', `Rechnung ${info.number || rec.subject} ist doppelt (schon #${dup.id}) – nicht erneut abgelegt`)
     return null
   }
-  const parts = info.order ? orderParts(cfg, info.ym) : monthParts(cfg, info.ym)
+  const priv = autoPrivate(cfg, { suggestion: base.suggestion, learned: info.privateLearned, order: info.order })
+  const parts = info.order ? orderParts(cfg, info.ym) : priv ? privateParts(cfg, info.ym) : monthParts(cfg, info.ym)
   const closed = yearClosed(info.ym, cfg)
   // Ohne Beleg (nur Hinweis „Rechnung im Kundenkonto“ o. ä.): ablegen, aber nichts zu prüfen – kein Fähnchen
   const nodoc = !docs.file
-  const st = info.order ? 'order' : closed ? 'archived' : nodoc ? 'nodoc' : 'open'
+  const st = info.order ? 'order' : priv ? 'private' : closed ? 'archived' : nodoc ? 'nodoc' : 'open'
   if (info.order) base.hint = 'Auftragsbestätigung – nichts zu prüfen'
+  else if (priv) { base.hint = autoHint(info); base.decided_at = now() }
   else if (nodoc) base.hint = 'kein Beleg in der Mail – nichts zu prüfen'
   const flags = cfg.invoices.flagOpen && st === 'open' ? ['\\Flagged'] : []
   if (target.id === acc.id) {
@@ -447,14 +466,14 @@ export async function handleMailInvoice (ctx, acc, rec, client) {
     if (flags.length) await client.messageFlagsAdd(String(rec.uid), flags, { uid: true })
     const newUid = await moveMessage(client, rec.uid, dest)
     insertInvoice({ ...base, folder: dest, uid: newUid, same_message: 1, status: st })
-    log('info', `${info.order ? 'Auftragsbestätigung' : 'Rechnung'} abgelegt: ${info.supplier || rec.from_addr} ${info.number} → ${dest}`)
+    log('info', `${info.order ? 'Auftragsbestätigung' : priv ? 'Private Rechnung' : 'Rechnung'} abgelegt: ${info.supplier || rec.from_addr} ${info.number} → ${dest}`)
     return { folder: dest, uid: newUid }
   }
   const tc = await ctx.client(target)
   const dest = await ensurePath(tc, parts)
   const uid = await appendMessage(tc, dest, src, flags)
   insertInvoice({ ...base, folder: dest, uid, same_message: 0, status: st })
-  log('info', `${info.order ? 'Auftragsbestätigung' : 'Rechnung'} aus ${accountLabel(acc)} nach ${accountLabel(target)} kopiert: ${info.supplier || rec.from_addr} ${info.number} → ${dest}`)
+  log('info', `${info.order ? 'Auftragsbestätigung' : priv ? 'Private Rechnung' : 'Rechnung'} aus ${accountLabel(acc)} nach ${accountLabel(target)} kopiert: ${info.supplier || rec.from_addr} ${info.number} → ${dest}`)
   return null
 }
 
@@ -564,16 +583,17 @@ export async function processScans (ctx, stats) {
         log('info', `Scan ${name} ist doppelt (schon #${dup.id})`)
         continue
       }
+      const priv = autoPrivate(cfg, { suggestion: base.suggestion, learned: info.privateLearned, order: info.order })
       const tc = await ctx.client(target)
-      const dest = await ensurePath(tc, info.order ? orderParts(cfg, info.ym) : monthParts(cfg, info.ym))
+      const dest = await ensurePath(tc, info.order ? orderParts(cfg, info.ym) : priv ? privateParts(cfg, info.ym) : monthParts(cfg, info.ym))
       const subject = `Scan: ${[info.supplier, info.number].filter(Boolean).join(' ') || name}`
       const mail = buildScanMail({
         to: target.user, subject, fileName: name, pdf, msgid, date: new Date(),
         text: `Eingescannt am ${new Date().toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}\nDatei: ${name}\nLieferant: ${info.supplier || '-'}\nRechnungsnummer: ${info.number || '-'}\nDatum: ${info.date || '-'}\nBetrag: ${info.amount != null ? info.amount.toFixed(2).replace('.', ',') + ' ' + info.currency : '-'}\n`
       })
       const closed = yearClosed(info.ym, cfg)
-      const uid = await appendMessage(tc, dest, mail, cfg.invoices.flagOpen && !closed && !info.order ? ['\\Flagged'] : [])
-      insertInvoice({ ...base, account_id: target.id, folder: dest, uid, same_message: 1, status: info.order ? 'order' : closed ? 'archived' : 'open', ...(info.order ? { hint: 'Auftragsbestätigung – nichts zu prüfen' } : {}) })
+      const uid = await appendMessage(tc, dest, mail, cfg.invoices.flagOpen && !closed && !info.order && !priv ? ['\\Flagged'] : [])
+      insertInvoice({ ...base, account_id: target.id, folder: dest, uid, same_message: 1, status: info.order ? 'order' : priv ? 'private' : closed ? 'archived' : 'open', ...(info.order ? { hint: 'Auftragsbestätigung – nichts zu prüfen' } : priv ? { hint: autoHint(info), decided_at: now() } : {}) })
       moveScanFile(dir, file, info.ym)
       stats.scans = (stats.scans || 0) + 1
       log('info', `Scan abgelegt: ${name} → ${dest}`)
@@ -703,8 +723,8 @@ export async function markPrivate (ids) {
   await withTarget(async (client) => {
     for (const inv of list) {
       const ym = ymOf(inv.inv_date, inv.created_at)
-      const loc = await relocate(client, inv, [cfg.invoices.root, cfg.invoices.privateName, ym.slice(0, 4)], false)
-      upd(inv.id, { status: 'private', decided_at: now(), error: null, ...loc })
+      const loc = await relocate(client, inv, privateParts(cfg, ym), false)
+      upd(inv.id, { status: 'private', suggestion: 'private', decided_at: now(), error: null, hint: null, ...loc })
       invLearn(getInvoice(inv.id), 'private')
     }
   })
@@ -733,8 +753,10 @@ export async function reopen (ids) {
   kvSet('orderKeepOpen', [...keep].slice(-2000))
   await withTarget(async (client) => {
     for (const inv of list) {
-      const loc = await relocate(client, inv, monthParts(cfg, ymOf(inv.inv_date, inv.created_at)), cfg.invoices.flagOpen)
-      upd(inv.id, { status: 'open', decided_at: null, ...loc })
+      const ym = ymOf(inv.inv_date, inv.created_at)
+      const closed = yearClosed(ym, cfg)
+      const loc = await relocate(client, inv, monthParts(cfg, ym), cfg.invoices.flagOpen && !closed)
+      upd(inv.id, { status: closed ? 'archived' : 'open', decided_at: null, ...(inv.status === 'private' ? { suggestion: 'check', hint: 'aus Privat zurückgeholt – bitte prüfen' } : {}), ...loc })
     }
   })
   return list.length
@@ -766,8 +788,8 @@ export async function editInvoice (id, f) {
   const cfg = getConfig()
   const oldYm = ymOf(inv.inv_date, inv.created_at); const newYm = ymOf(next.inv_date, inv.created_at)
   let loc = {}
-  if (oldYm !== newYm && ['open', 'sent', 'error'].includes(inv.status) && inv.folder) {
-    loc = await withTarget(client => relocate(client, inv, monthParts(cfg, newYm), undefined))
+  if (oldYm !== newYm && ['open', 'sent', 'error', 'private'].includes(inv.status) && inv.folder) {
+    loc = await withTarget(client => relocate(client, inv, inv.status === 'private' ? privateParts(cfg, newYm) : monthParts(cfg, newYm), undefined))
   }
   if (inv.status === 'archived' && !yearClosed(newYm, cfg)) next.status = 'open'
   else if (['open', 'error'].includes(inv.status) && yearClosed(newYm, cfg)) next.status = 'archived'
@@ -859,4 +881,60 @@ export async function applyYearSetting () {
   } catch (e) { log('warn', 'Fähnchen konnten nicht angepasst werden: ' + e.message) }
   log('info', `Rechnungen ab ${cfg.invoices.fromYear || 'allen Jahren'}: ${toClose.length} abgeschlossen, ${toOpen.length} wieder offen`)
   return { closed: toClose.length, opened: toOpen.length }
+}
+
+// „Doch geschäftlich“: private (auch automatisch abgelegte) oder zu prüfende Rechnung → offen im Monatsordner, Vorschlag geschäftlich.
+// Die KI lernt mit, und die Lieferanten-Entscheidung kippt sofort auf geschäftlich (sonst bliebe „bisher immer privat“ stehen).
+export async function markBusiness (ids) {
+  const cfg = getConfig()
+  const list = ids.map(getInvoice).filter(i => i && (i.status === 'private' || (['open', 'error', 'archived'].includes(i.status) && i.suggestion !== 'business')))
+  if (!list.length) return 0
+  await withTarget(async (client) => {
+    for (const inv of list) {
+      const ym = ymOf(inv.inv_date, inv.created_at)
+      const closed = yearClosed(ym, cfg)
+      const loc = inv.status === 'private' ? await relocate(client, inv, monthParts(cfg, ym), cfg.invoices.flagOpen && !closed) : {}
+      upd(inv.id, { status: inv.status === 'private' ? (closed ? 'archived' : 'open') : inv.status, suggestion: 'business', decided_at: null, error: null, hint: 'von dir als geschäftlich bestätigt', ...loc })
+      const cur = getInvoice(inv.id)
+      invLearn(cur, 'business')
+      const key = supplierKey(cur.supplier, cur.from_addr)
+      const all = kvGet('invoiceDecisions', {})
+      if (key && all[key] && (all[key].private || 0) >= (all[key].business || 0)) { all[key].business = (all[key].private || 0) + 1; kvSet('invoiceDecisions', all) }
+    }
+  })
+  return list.length
+}
+
+const isLearnedPrivate = (r) => r.hint === 'bisher immer privat' || learnedSuggestion(supplierKey(r.supplier, r.from_addr)) === 'private' || !!(aliasFor(r.from_addr) || {}).private
+
+// Vor jedem Durchlauf: offene Rechnungen mit Vorschlag „privat“ automatisch ablegen (je nach Einstellung)
+// und einmalig die bisher nur nach Jahr abgelegten privaten in Monatsordner bringen.
+export async function applyAutoPrivate () {
+  const cfg = getConfig()
+  const mode = autoPrivateMode(cfg)
+  const rows = mode === 'off' ? [] : db.prepare("SELECT * FROM invoices WHERE status IN ('open', 'error') AND suggestion = 'private'").all()
+    .filter(r => mode === 'all' || isLearnedPrivate(r))
+  const ymRow = (r) => ymOf(r.inv_date, r.created_at)
+  const migrate = kvGet('privateMonthsV1', false) ? [] : db.prepare("SELECT * FROM invoices WHERE status = 'private' AND COALESCE(folder, '') <> ''").all()
+    .filter(r => !String(r.folder).endsWith(ymRow(r)))
+  if (!rows.length && !migrate.length) { if (!kvGet('privateMonthsV1', false)) kvSet('privateMonthsV1', true); return 0 }
+  let n = 0; let m = 0
+  try {
+    await withTarget(async (client) => {
+      for (const r of rows) {
+        const loc = await relocate(client, r, privateParts(cfg, ymRow(r)), false).catch(() => null)
+        if (!loc) continue
+        upd(r.id, { status: 'private', decided_at: now(), error: null, hint: 'automatisch privat – ' + (isLearnedPrivate(r) ? 'bisher immer privat' : (r.hint || 'Einschätzung der KI')), ...loc })
+        n++
+      }
+      for (const r of migrate) {
+        const loc = await relocate(client, r, privateParts(cfg, ymRow(r)), undefined).catch(() => null)
+        if (loc) { upd(r.id, loc); m++ }
+      }
+    })
+    kvSet('privateMonthsV1', true)
+  } catch (e) { log('warn', 'Private Rechnungen ablegen: ' + e.message) }
+  if (n) log('info', `${n} private Rechnung(en) automatisch nach „${cfg.invoices.root}/${cfg.invoices.privateName}“ abgelegt`)
+  if (m) log('info', `${m} private Rechnung(en) in Monatsordner umgezogen`)
+  return n
 }

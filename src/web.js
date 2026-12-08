@@ -21,7 +21,7 @@ import { licenseState, activate, checkin, release } from './license.js'
 import { listAccounts, getAccount, saveAccount, deleteAccount, setAccountMode, accountLabel, accountHasPassword, smtpOf, saveSmtp } from './accounts.js'
 import { testSmtp } from './compose.js'
 import { getSecret } from './secrets.js'
-import { collecting, getInvoice, toAccounting, markPrivate, markNoInvoice, markOrder, reopen, release as releaseInvoice, editInvoice, forgetInvoiceLearning, applyYearSetting, checkScanDir, filePath, lexwareTest, lexwareBase, monthName, STATUS as INV_STATUS } from './invoice.js'
+import { collecting, getInvoice, toAccounting, markPrivate, markBusiness, autoPrivateMode, AUTO_PRIVATE, markNoInvoice, markOrder, reopen, release as releaseInvoice, editInvoice, forgetInvoiceLearning, applyYearSetting, checkScanDir, filePath, lexwareTest, lexwareBase, monthName, STATUS as INV_STATUS } from './invoice.js'
 import { withClient, listFolders } from './imap.js'
 import { parseDnsServers, systemDnsServers, testBlocklists } from './security.js'
 import { cleanupCfg, requestEmpty } from './cleanup.js'
@@ -194,7 +194,7 @@ export function createApp () {
     <h1>Übersicht</h1>
     ${!L.exempt && (L.warn || !L.full) && s.admin ? `<div class="alert ${L.full ? 'ok' : 'bad'}">${esc(L.message)} <a href="/einstellungen#lizenz">Lizenz</a></div>` : ''}
     ${steps.every(x => x[0]) ? '' : `<section class="card"><h2>Erste Schritte</h2><ol class="steps">${steps.map(([done, text, href]) => `<li class="${done ? 'done' : ''}"><a href="${href}">${esc(text)}</a></li>`).join('')}</ol></section>`}
-    ${openInv && s.features.invoices ? `<section class="card"><h2>Rechnungen</h2><p><b>${openInv}</b> offene Rechnung(en) warten auf „Zur Buchhaltung“ oder „Privat“${checkInv ? `, davon <b>${checkInv}</b> zum Prüfen (Firma oder privat?)` : ''}.</p><a class="btn primary" href="/rechnungen">Rechnungen ansehen</a></section>` : ''}
+    ${openInv && s.features.invoices ? `<section class="card"><h2>Rechnungen</h2><p><b>${openInv}</b> offene Rechnung(en) warten auf „Zur Buchhaltung“ oder „Privat“${checkInv ? `, davon <b>${checkInv}</b> zum Prüfen (Firma oder privat?)` : ''}.</p><a class="btn primary" href="/rechnungen${checkInv ? '?bereich=pruefen' : ''}">Rechnungen ansehen</a></section>` : ''}
     ${sus || spamN ? `<section class="card"><h2>Sicherheit (7 Tage)</h2><p>${sus ? `<b>${sus}</b> verdächtige Mail(s) nach „${esc(targetLabel('verdacht', cfg))}“ verschoben. ` : ''}${spamN ? `<b>${spamN}</b> Spam-Mail(s) aussortiert.` : ''}</p>
       <div class="row wrap">${sus ? '<a class="btn" href="/mails?ordner=verdacht">Verdacht ansehen</a>' : ''}${spamN ? '<a class="btn" href="/mails?ordner=spam">Spam ansehen</a>' : ''}</div></section>` : ''}
     <section class="card" id="postfaecher"><h2>Postfächer</h2>
@@ -535,16 +535,24 @@ export function createApp () {
   app.get('/rechnungen', (req, res) => {
     const cfg = getConfig()
     const s = req.session
-    const status = req.query.status === undefined ? 'open' : String(req.query.status)
+    // Reiter: geschäftlich | privat | prüfen | alle (alte Links mit zuordnung=privat/pruefen landen im passenden Reiter)
+    let zu = String(req.query.zuordnung || '')
+    const BEREICHE = ['geschaeft', 'privat', 'pruefen', 'alle']
+    let bereich = BEREICHE.includes(req.query.bereich) ? req.query.bereich : zu === 'privat' ? 'privat' : zu === 'pruefen' ? 'pruefen' : 'geschaeft'
+    if (zu === 'privat' || zu === 'pruefen') zu = ''
+    // Privat zeigt standardmäßig alle (dort ist fast alles schon erledigt), die anderen die offenen
+    const status = req.query.status === undefined ? (bereich === 'privat' ? '' : 'open') : String(req.query.status)
     const jahr = String(req.query.jahr || '')
     const monat = String(req.query.monat || '')
     const q = String(req.query.q || '').trim().slice(0, 100)
-    const zu = String(req.query.zuordnung || '')
     const companies = companyList(cfg)
     const where = []; const args = []
-    if (zu === 'privat') where.push("(status = 'private' OR (status IN ('open','error') AND suggestion = 'private'))")
-    else if (zu === 'pruefen') where.push("status IN ('open','error') AND suggestion = 'check'")
-    else if (zu) { where.push('brand = ?'); args.push(zu) }
+    const SQL_PRIV = "(status = 'private' OR (status <> 'sent' AND suggestion = 'private'))"
+    const SQL_CHECK = "(status IN ('open','error') AND suggestion = 'check')"
+    if (bereich === 'privat') where.push(SQL_PRIV)
+    else if (bereich === 'pruefen') where.push(SQL_CHECK)
+    else if (bereich === 'geschaeft') where.push(`NOT ${SQL_PRIV} AND NOT ${SQL_CHECK}`)
+    if (zu && bereich !== 'privat') { where.push('brand = ?'); args.push(zu) }
     if (status === 'open') where.push("status IN ('open', 'error')")
     else if (status) { where.push('status = ?'); args.push(status) }
     const ym = "COALESCE(NULLIF(substr(inv_date, 1, 7), ''), substr(created_at, 1, 7))"
@@ -555,6 +563,19 @@ export function createApp () {
     const rows = db.prepare(`SELECT * FROM invoices ${w} ORDER BY ${ym} DESC, inv_date DESC, id DESC LIMIT 500`).all(...args)
     const sum = rows.filter(r => r.amount != null && r.status !== 'duplicate' && r.status !== 'nodoc' && r.status !== 'order').reduce((a, r) => a + r.amount, 0)
     const counts = Object.fromEntries(db.prepare('SELECT status, COUNT(*) n FROM invoices GROUP BY status').all().map(r => [r.status, r.n]))
+    const tabN = {
+      geschaeft: db.prepare(`SELECT COUNT(*) n FROM invoices WHERE status IN ('open','error') AND NOT ${SQL_PRIV} AND NOT ${SQL_CHECK}`).get().n,
+      privat: db.prepare(`SELECT COUNT(*) n FROM invoices WHERE ${SQL_PRIV}`).get().n,
+      privatOffen: db.prepare(`SELECT COUNT(*) n FROM invoices WHERE status IN ('open','error') AND suggestion = 'private'`).get().n,
+      pruefen: db.prepare(`SELECT COUNT(*) n FROM invoices WHERE ${SQL_CHECK}`).get().n
+    }
+    const tabUrl = (b) => '/rechnungen?' + new URLSearchParams({ bereich: b, ...(jahr ? { jahr } : {}), ...(monat ? { monat } : {}), ...(q ? { q } : {}) })
+    const tabsHtml = `<nav class="tabs inv-tabs" aria-label="Bereich">${[
+      ['geschaeft', `🏢 Geschäftlich${tabN.geschaeft ? ` (${tabN.geschaeft} offen)` : ''}`],
+      ['privat', `🏠 Privat (${tabN.privat}${tabN.privatOffen ? `, ${tabN.privatOffen} offen` : ''})`],
+      ['pruefen', `❓ Zu prüfen (${tabN.pruefen})`],
+      ['alle', 'Alle']
+    ].map(([k, l]) => `<a href="${esc(tabUrl(k))}"${k === bereich ? ' class="on" aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</nav>`
     const years = db.prepare(`SELECT DISTINCT substr(${ym}, 1, 4) y FROM invoices ORDER BY y DESC`).all().map(r => r.y).filter(Boolean)
     const accName = Object.fromEntries(listAccounts().map(a => [a.id, accountLabel(a)]))
     const target = collecting(cfg)
@@ -580,7 +601,7 @@ export function createApp () {
         <td><div class="what">${esc(r.content || r.subject || '–')}</div>
           ${r.status === 'blocked' ? `<div class="risk bad small">⚠ ${esc(r.hint || 'gesperrt')}</div>` : ''}
           ${isOpen(r) ? `<div class="small ${r.suggestion === 'check' ? 'check-text' : r.suggestion === 'private' ? 'warn-text' : 'muted'}">${r.suggestion === 'check' ? '❓ Bitte prüfen: Firma oder privat?' : r.suggestion === 'private' ? 'Vorschlag: privat' : 'Vorschlag: geschäftlich' + (r.brand ? ' (' + esc(r.brand) + ')' : '')}</div>`
-            : `<div class="small muted">${esc(INV_STATUS[r.status] || r.status)}${r.decided_at ? ' · ' + fmtDate(r.decided_at) : ''}${r.hint && r.status === 'duplicate' ? ' · ' + esc(r.hint) : ''}</div>`}
+            : `<div class="small muted">${esc(INV_STATUS[r.status] || r.status)}${r.decided_at ? ' · ' + fmtDate(r.decided_at) : ''}${r.hint && (r.status === 'duplicate' || (r.status === 'private' && /^automatisch/.test(r.hint))) ? ' · ' + esc(r.hint) : ''}</div>`}
           ${r.error ? `<div class="bad small">${esc(r.error)}</div>` : ''}
           <details><summary>Angaben ändern</summary><form method="post" action="/rechnungen/${r.id}/aendern" class="form two mini">${csrf(s)}<input type="hidden" name="anker" value="r${r.id}"><input type="hidden" name="zurueck" value="${esc(here)}">
             <label>Lieferant<input name="supplier" value="${esc(r.supplier)}" maxlength="120"></label>
@@ -593,10 +614,12 @@ export function createApp () {
         <td class="num nowrap"><b>${money(r.amount, r.currency)}</b></td>
         <td class="nowrap">${isOpen(r) ? `<form method="post" action="/rechnungen/aktion" class="inline">${csrf(s)}${anchor(rows, i, 'r')}<input type="hidden" name="zurueck" value="${esc(here)}"><input type="hidden" name="ids" value="${r.id}">
             <button class="btn sm primary" name="aktion" value="buchhaltung"${r.file ? '' : ' disabled'} data-confirm="${esc(`An Lexware senden?\n${r.supplier || r.from_addr} – ${r.content || ''} – ${money(r.amount, r.currency)}`)}">Ab zu Lexware</button>
+            ${r.suggestion !== 'business' ? '<button class="btn sm" name="aktion" value="geschaeft" title="Als geschäftlich bestätigen – bleibt offen für Lexware, die KI lernt mit">Geschäftlich</button>' : ''}
             <button class="btn sm" name="aktion" value="privat">Privat</button>
             <button class="btn sm ghost" name="aktion" value="keine">Keine Rechnung</button>
             <button class="btn sm ghost" name="aktion" value="ab" title="In den Ordner für Auftragsbestätigungen – die KI lernt mit">Auftragsbestätigung</button></form>`
           : (r.status === 'private' || r.status === 'noinvoice' || r.status === 'order') ? `<form method="post" action="/rechnungen/aktion" class="inline">${csrf(s)}${anchor(rows, i, 'r')}<input type="hidden" name="zurueck" value="${esc(here)}"><input type="hidden" name="ids" value="${r.id}">
+            ${r.status === 'private' ? '<button class="btn sm" name="aktion" value="geschaeft" title="Zurück in den geschäftlichen Monatsordner – die KI lernt mit">Doch geschäftlich</button>' : ''}
             <button class="btn sm ghost" name="aktion" value="oeffnen">Wieder öffnen</button></form>`
           : r.status === 'sent' ? '<span class="pill good">in Lexware</span>'
           : r.status === 'blocked' && r.file ? `<form method="post" action="/rechnungen/aktion" class="inline">${csrf(s)}${anchor(rows, i, 'r')}<input type="hidden" name="zurueck" value="${esc(here)}"><input type="hidden" name="ids" value="${r.id}">
@@ -619,13 +642,17 @@ export function createApp () {
     }
     const body = `
     <h1>Rechnungen</h1>
+    ${tabsHtml}
+    ${bereich === 'geschaeft' && tabN.pruefen ? `<div class="alert info">${tabN.pruefen === 1 ? '1 Rechnung wartet' : tabN.pruefen + ' Rechnungen warten'} auf deine Entscheidung: Firma oder privat? → <a href="${esc(tabUrl('pruefen'))}">Zu prüfen</a></div>` : ''}
+    ${bereich === 'privat' ? `<p class="muted">Private Rechnungen liegen im Sammel-Postfach unter „${esc(cfg.invoices.root)}/${esc(cfg.invoices.privateName)}/Jahr/Monat“ und gehen nie zu Lexware.${autoPrivateMode(cfg) === 'off' ? ' Automatisch abgelegt wird nichts (Einstellungen → Rechnungen).' : ' Was die KI sicher als privat erkennt, wird automatisch abgelegt – falsch einsortierte mit „Doch geschäftlich“ zurückholen.'}</p>` : ''}
     ${cfg.invoices.fromYear ? `<p class="muted small">Geprüft wird ab <b>${cfg.invoices.fromYear}</b> – ältere Jahre sind abgeschlossen (<a href="/einstellungen#rechnungen">ändern</a>).</p>` : ''}
-    <p class="muted">Nichts geht von selbst zu Lexware – erst wenn du hier auf „Ab zu Lexware“ klickst. Zum Prüfen markierte (❓) und private Rechnungen werden beim Monats-Knopf nicht mitgeschickt.</p>
+    ${bereich === 'privat' ? '' : `<p class="muted">Nichts geht von selbst zu Lexware – erst wenn du hier auf „Ab zu Lexware“ klickst. Zum Prüfen markierte (❓) und private Rechnungen werden beim Monats-Knopf nicht mitgeschickt.</p>`}
     ${target ? '' : '<div class="alert info">Noch kein Sammel-Postfach gewählt – <a href="/einstellungen#rechnungen">Einstellungen → Rechnungen</a>.</div>'}
-    ${hasSecret('lexwareKey') ? '' : '<div class="alert info">Noch kein Lexware-Schlüssel hinterlegt – „Ab zu Lexware“ geht erst danach (<a href="/einstellungen#rechnungen">Einstellungen</a>).</div>'}
+    ${hasSecret('lexwareKey') || bereich === 'privat' ? '' : '<div class="alert info">Noch kein Lexware-Schlüssel hinterlegt – „Ab zu Lexware“ geht erst danach (<a href="/einstellungen#rechnungen">Einstellungen</a>).</div>'}
     <form method="get" action="/rechnungen" class="filters">
+      <input type="hidden" name="bereich" value="${esc(bereich)}">
       <select name="status">${options(statusOpts, status)}</select>
-      <select name="zuordnung"><option value="">Firma & privat</option>${options([...companies.map(c => [c, c]), ['privat', 'Privat'], ['pruefen', 'Bitte prüfen']], zu)}</select>
+      ${bereich !== 'privat' && companies.length > 1 ? `<select name="zuordnung"><option value="">Alle Firmen</option>${options(companies.map(c => [c, c]), zu)}</select>` : ''}
       <select name="jahr"><option value="">Alle Jahre</option>${options(years.map(y => [y, y]), jahr)}</select>
       <select name="monat"><option value="">Alle Monate</option>${options(Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, '0'), monthName('2000-' + String(i + 1).padStart(2, '0'))]), monat)}</select>
       <input name="q" value="${esc(q)}" placeholder="Lieferant, Inhalt, Nummer">
@@ -636,9 +663,10 @@ export function createApp () {
     ${groups.map(g => `<section class="card month">${monthHead(g)}
       <div class="table-wrap"><table class="tbl invoices fixed"><colgroup><col class="c-sel"><col class="c-date"><col class="c-from"><col><col class="c-amt"><col class="c-act"></colgroup>
       <thead><tr><th><input type="checkbox" data-all="isel-${g.ym}" aria-label="Alle wählen"></th><th>Datum</th><th>Von</th><th>Worum geht’s</th><th class="num">Betrag</th><th></th></tr></thead>
-      <tbody>${g.rows.map(rowHtml).join('').replace(/class="isel"/g, `class="isel isel-${g.ym}"`)}</tbody></table></div></section>`).join('') || `<section class="card"><p class="muted">${status === 'open' ? 'Keine offenen Rechnungen. 🎉' : 'Keine Rechnungen.'}</p></section>`}
+      <tbody>${g.rows.map(rowHtml).join('').replace(/class="isel"/g, `class="isel isel-${g.ym}"`)}</tbody></table></div></section>`).join('') || `<section class="card"><p class="muted">${bereich === 'pruefen' && status === 'open' ? 'Nichts zu prüfen. 🎉' : status === 'open' ? `Keine offenen ${bereich === 'privat' ? 'privaten ' : bereich === 'geschaeft' ? 'geschäftlichen ' : ''}Rechnungen. 🎉` : 'Keine Rechnungen.'}</p></section>`}
     ${rows.length ? `<div class="row wrap">
-      <button class="btn primary" form="ibulk" name="aktion" value="buchhaltung" data-confirm="Ausgewählte Rechnungen an Lexware Office senden?">Ausgewählte ab zu Lexware</button>
+      ${bereich === 'privat' ? '' : '<button class="btn primary" form="ibulk" name="aktion" value="buchhaltung" data-confirm="Ausgewählte Rechnungen an Lexware Office senden?">Ausgewählte ab zu Lexware</button>'}
+      <button class="btn" form="ibulk" name="aktion" value="geschaeft">Ausgewählte geschäftlich</button>
       <button class="btn" form="ibulk" name="aktion" value="privat">Ausgewählte privat</button>
       <button class="btn ghost" form="ibulk" name="aktion" value="keine">Ausgewählte: keine Rechnung</button>
       <button class="btn ghost" form="ibulk" name="aktion" value="ab">Ausgewählte: Auftragsbestätigung</button>
@@ -657,6 +685,7 @@ export function createApp () {
         return back(res, to, r.errors.length ? { err: `${r.done.length} gesendet, Fehler: ${r.errors.join(' | ')}` } : { msg: `${r.done.length} Rechnung(en) an Lexware Office gesendet – dort unter „Belege zu prüfen“.` })
       }
       if (req.body.aktion === 'privat') return back(res, to, { msg: `${await markPrivate(ids)} als privat abgelegt.` })
+      if (req.body.aktion === 'geschaeft') return back(res, to, { msg: `${await markBusiness(ids)} als geschäftlich bestätigt.` })
       if (req.body.aktion === 'ab') return back(res, to, { msg: `${await markOrder(ids)} als Auftragsbestätigung abgelegt.` })
       if (req.body.aktion === 'keine') return back(res, to, { msg: `${await markNoInvoice(ids)} als „keine Rechnung“ abgelegt.` })
       if (req.body.aktion === 'freigeben') return back(res, to, { msg: `${releaseInvoice(ids)} Beleg(e) freigegeben – jetzt „Zur Buchhaltung“ möglich.` })
@@ -773,6 +802,8 @@ export function createApp () {
         <label>Sammel-Postfach<select name="accountId"><option value="0">– Rechnungen nicht sammeln –</option>${options(accounts.map(a => [a.id, accountLabel(a) + ' (' + a.user + ')']), cfg.invoices.accountId)}</select></label>
         <label>Hauptordner<input name="root" value="${esc(cfg.invoices.root)}" maxlength="60"></label>
         <label>Ordner für Privates<input name="privateName" value="${esc(cfg.invoices.privateName)}" maxlength="60"></label>
+        <label>Private Rechnungen automatisch ablegen<select name="autoPrivate">${options([['all', 'Ja – was die KI als privat erkennt'], ['learned', 'Nur bekannte Absender (bisher immer privat)'], ['off', 'Nein – immer erst zum Prüfen']], autoPrivateMode(cfg))}</select></label>
+        <p class="muted small span">Private Rechnungen landen in „${esc(cfg.invoices.root)}/${esc(cfg.invoices.privateName)}/2026/2026-11“, ohne Fähnchen und nie bei Lexware. Unter Rechnungen → Privat siehst du sie und kannst mit „Doch geschäftlich“ korrigieren – die KI lernt mit.</p>
         <label>Ordner für „keine Rechnung“<input name="noInvoiceName" value="${esc(cfg.invoices.noInvoiceName)}" maxlength="60"></label>
         <label>Ordner für Auftragsbestätigungen<input name="orderName" value="${esc(cfg.invoices.orderName || 'Auftragsbestätigungen')}" maxlength="60"></label>
         <label class="check span"><input type="checkbox" name="flagOpen" value="1"${chk(cfg.invoices.flagOpen)}> Offene Rechnungen in Outlook mit Fähnchen markieren</label>
@@ -963,6 +994,7 @@ export function createApp () {
       accountId: accId,
       root: cleanFolderName(b.root) || 'Rechnungen',
       privateName: cleanFolderName(b.privateName) || 'Privat',
+      autoPrivate: AUTO_PRIVATE.includes(b.autoPrivate) ? b.autoPrivate : 'all',
       noInvoiceName: cleanFolderName(b.noInvoiceName) || 'Keine Rechnung',
       orderName: cleanFolderName(b.orderName) || 'Auftragsbestätigungen',
       flagOpen: b.flagOpen === '1',

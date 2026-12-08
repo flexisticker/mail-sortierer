@@ -252,3 +252,14 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
   `https://api.lexoffice.io` (ohne Port/Pfad), für den Lexware-Nachbau weitere Basis-Adressen per `LEXWARE_URL_EXTRA` (Komma-getrennt); Prüfung beim Speichern und bei
   jedem Aufruf, `redirect: 'error'`, Fehlermeldung nur Status + `message` aus Lexwares JSON (kein roher Antworttext). `VERSION` in html.js stand noch auf 2.8.1 → 2.9.1.
   Getestet (Server + Skript mit Anmeldung/2FA): `/harmlos` mit `/.//evil.example`, `//`, `/\`, `/x/..//` → `/`; Lexware-Adresse LAN-IP/http/fremder Host/Port abgelehnt.
+- **2.10.0 (08.12.2026): Trennung privat/geschäftlich** (Wunsch Michael). Seite Rechnungen mit Reitern `bereich` = geschaeft (Standard, offene) | privat
+  (Standard Status „Alle“, ohne Lexware-Hinweise/-Knopf) | pruefen | alle; privat = `status 'private'` oder Vorschlag `private` (nicht `sent`), prüfen = offen + `check`,
+  geschäftlich = Rest. Alte Links `zuordnung=privat|pruefen` landen im Reiter, `zuordnung` sonst nur noch Firmenfilter. Hinweis im Reiter Geschäftlich, wenn etwas zu prüfen ist.
+  **Privat nach Monat:** `privateParts()` = `Rechnungen/Privat/JJJJ/JJJJ-MM` (markPrivate, automatisch, Angaben ändern). Bestand in Jahresordnern zieht einmalig um
+  (`applyAutoPrivate`, kv `privateMonthsV1`). **Automatisch privat:** `invoices.autoPrivate` all (Standard) | learned (nur „bisher immer privat“ über supplierAlias/invoiceDecisions)
+  | off, Einstellungen → Rechnungen. Beim Ablegen (Mail + Scan) direkt in den Privat-Monatsordner, ohne Fähnchen, `hint` „automatisch privat – …“, `decided_at` gesetzt;
+  bestehende offene Vorschläge `private` vor jedem Durchlauf (`applyAutoPrivate` nach applyNoDoc). **Korrektur:** Knopf „Geschäftlich“ / „Doch geschäftlich“ = `markBusiness()`
+  (zurück in den Monatsordner mit Fähnchen, `suggestion business`, lernt, `invoiceDecisions[lieferant].business` sofort > privat); „Wieder öffnen“ aus Privat → `suggestion check`
+  (Reiter Zu prüfen, wird nicht erneut automatisch abgelegt). Getestet (GreenMail + Ollama-Mock + Playwright 1280/iPhone 13): Netflix automatisch privat, Doch geschäftlich →
+  nächste Netflix-Rechnung geschäftlich, Privat/Wieder öffnen, Modus learned lässt unbekannten Absender offen, all legt ab, Umzug Jahr → Monat, Reiter + Zahlen, kein Überlauf.
+  **Nicht getestet:** echtes Alfahosting, echte Ollama-Qualität bei „zuordnung“ (mit „all“ entscheidet die KI – im Zweifel auf learned stellen).
