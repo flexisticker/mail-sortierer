@@ -1,5 +1,10 @@
 // Was ist neu? – neueste Version oben. Text sehen alle Nutzer (Seite /neu), darum verständlich und ohne interne Details.
 export const CHANGELOG = [
+  { v: '2.15.0', date: '10.12.2026', items: [
+    'Mail-Programm: Ordner mit Unterordnern (z. B. Immobilien › Objekt) lassen sich auf- und zuklappen. Das merkt sich jedes Gerät; zugeklappt zeigt die Zahl alle Ungelesenen darunter.',
+    'Rechnungen → Absender zuordnen: Klick auf den Absender zeigt alle seine Rechnungen – auch „Ohne Beleg“ und „Jahr abgeschlossen“, die vorher in keinem Reiter auftauchten. „Neueste“ ist das Datum der letzten Rechnung.',
+    'Rechnungen: Link „Mail öffnen“ je Rechnung, um die Original-Mail zu prüfen.'
+  ] },
   { v: '2.14.0', date: '10.12.2026', items: [
     'Ordner-Ort wählbar: unter „Sortiert“, direkt unter dem Posteingang oder auf oberster Ebene (Einstellungen → Ordner). Beim Wechsel ziehen die Ordner samt Mails mit um.',
     'Neue Ordner: Anfragen, Angebote an mich (Werbung, Kaltakquise), Software und Lizenzen, Immobilien, Zu klären, Alte Status-Mails.',

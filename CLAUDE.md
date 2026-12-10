@@ -314,3 +314,9 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
   Getestet (GreenMail + Ollama-Mock + Playwright 1280/390): Formular → Anfragen, SEO → Angebote an mich, Hausgeld → Wohnung Irene/Abrechnungen + PDF in Paperless, PDF mit JavaScript → Verdacht,
   PDF mit „Flexisticker“ → nicht übergeben, unklar → Zu klären → „Postwart fragt“ → Kunden (Regel fest), Auftrag → Status-Mail, gelesen + erledigt → „Alte Status-Mails“, Umzug Posteingang → Sortiert (alle Mails).
   **Nicht getestet:** echter Mailserver (Gesendet-Ordner-Erkennung „beantwortet“, Ordner löschen), echtes Ollama-Modell (Ereignis-Erkennung), echter Paperless-Import, Windows-Freigabe mit Passwort.
+- **2.15.0 (10.12.2026): Ordner-Baum + Absender-Rechnungen.** `web-mail.js` `folderTree`: Baum aus `delimiter`-Pfaden (fehlende Eltern → nächster vorhandener), `<details data-fold>`,
+  offen = oberste Ebene oder enthält den gewählten Ordner (`data-keep`); `app.js` merkt den Zustand je Postfach in `localStorage` `pw_fold_<acc>`; zugeklappt `.cnt.sub` = Summe Ungelesene.
+  `/rechnungen?absender=<domain|adresse>` (Regex-geprüft, LIKE mit ESCAPE) → Bereich „alle“, alle Zustände. Anlass: Michael fand Freepik-Rechnungen nicht – sie waren „Ohne Beleg“/„Jahr abgeschlossen“,
+  die Reiter zeigen nur offene, `unclearSenders` zählte sie aber als „zu prüfen“ (jetzt „nicht zugeordnet“ mit Aufschlüsselung `checkSt`). Je Rechnung Link „Mail öffnen“ (folder+uid).
+  Getestet (GreenMail + Playwright): Auf-/Zuklappen + Neuladen, Klick auf Namen öffnet Ordner, Freepik-Testdaten → 3 Zeilen inkl. „Ohne Beleg“, Mail-Links.
+

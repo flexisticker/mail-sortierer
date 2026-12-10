@@ -1015,7 +1015,7 @@ export function unclearSenders () {
     const key = senderKeyOf(r.from_addr)
     if (!key || mixed.has(key) || senderHit(r.from_addr, listed)) continue
     let g = groups.get(key)
-    if (!g) { g = { key, kind: key.includes('@') ? 'Adresse' : 'Domain', names: {}, addrs: new Set(), n: 0, sum: 0, check: 0, business: 0, private: 0, last: '', contents: [], ids: [] }; groups.set(key, g) }
+    if (!g) { g = { key, kind: key.includes('@') ? 'Adresse' : 'Domain', names: {}, addrs: new Set(), n: 0, sum: 0, check: 0, checkSt: {}, business: 0, private: 0, last: '', contents: [], ids: [] }; groups.set(key, g) }
     g.n++; g.ids.push(r.id); g.addrs.add(String(r.from_addr).toLowerCase())
     if (r.supplier) g.names[r.supplier] = (g.names[r.supplier] || 0) + 1
     if (r.amount != null) g.sum += r.amount
@@ -1023,7 +1023,7 @@ export function unclearSenders () {
     if (d > g.last) g.last = d
     if (r.content && g.contents.length < 3 && !g.contents.includes(r.content)) g.contents.push(r.content)
     const open = ['open', 'error', 'archived', 'nodoc'].includes(r.status)
-    if (open && r.suggestion === 'check') g.check++
+    if (open && r.suggestion === 'check') { g.check++; g.checkSt[r.status] = (g.checkSt[r.status] || 0) + 1 }
     else if (r.status === 'private' || (open && r.suggestion === 'private')) g.private++
     else if (r.status === 'sent' || r.brand || (open && r.suggestion === 'business')) g.business++
   }

@@ -45,6 +45,22 @@ document.addEventListener('change', (e) => {
 })()
 // Ordnerliste am Handy zuklappen
 if (window.innerWidth <= 1000) document.querySelectorAll('details.mail-folders[open]').forEach(d => d.removeAttribute('open'))
+// Ordner-Baum: auf-/zugeklappt je Postfach auf diesem Gerät merken (der Ordner mit dem gewählten Ordner bleibt offen)
+;(function () {
+  const tree = document.querySelector('.ftree[data-acc]')
+  if (!tree) return
+  const key = 'pw_fold_' + tree.dataset.acc
+  let st = {}
+  try { st = JSON.parse(localStorage.getItem(key) || '{}') || {} } catch { st = {} }
+  tree.querySelectorAll('details[data-fold]').forEach(d => {
+    const v = st[d.dataset.fold]
+    if (v === true) d.open = true
+    else if (v === false && !d.dataset.keep) d.open = false
+    d.addEventListener('toggle', () => { st[d.dataset.fold] = d.open; try { localStorage.setItem(key, JSON.stringify(st)) } catch { /* privat */ } })
+  })
+  // Klick auf den Pfeil klappt nur, Klick auf den Namen öffnet den Ordner
+  tree.addEventListener('click', (e) => { const a = e.target.closest('summary a'); if (a) { e.stopPropagation() } })
+})()
 // Hinweise im Mail-Programm verschwinden nach ein paar Sekunden
 document.querySelectorAll('.main.full > .alert.ok').forEach(a => setTimeout(() => a.remove(), 5000))
 

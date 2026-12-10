@@ -600,10 +600,12 @@ export function createApp () {
     // Reiter: geschäftlich | privat | prüfen | alle (alte Links mit zuordnung=privat/pruefen landen im passenden Reiter)
     let zu = String(req.query.zuordnung || '')
     const BEREICHE = ['geschaeft', 'privat', 'pruefen', 'absender', 'alle']
-    let bereich = BEREICHE.includes(req.query.bereich) ? req.query.bereich : zu === 'privat' ? 'privat' : zu === 'pruefen' ? 'pruefen' : 'geschaeft'
+    // Nur Rechnungen eines Absenders (Klick in „Absender zuordnen“): Adresse oder Domain, dann alle Bereiche und Zustände
+    const absender = /^([^@\s%]{1,64}@)?[a-z0-9äöü.-]{1,120}\.[a-z]{2,}$/i.test(String(req.query.absender || '')) ? String(req.query.absender).toLowerCase() : ''
+    let bereich = BEREICHE.includes(req.query.bereich) ? req.query.bereich : absender ? 'alle' : zu === 'privat' ? 'privat' : zu === 'pruefen' ? 'pruefen' : 'geschaeft'
     if (zu === 'privat' || zu === 'pruefen') zu = ''
     // Privat zeigt standardmäßig alle (dort ist fast alles schon erledigt), die anderen die offenen
-    const status = req.query.status === undefined ? (bereich === 'privat' ? '' : 'open') : String(req.query.status)
+    const status = req.query.status === undefined ? (bereich === 'privat' || absender ? '' : 'open') : String(req.query.status)
     const jahr = String(req.query.jahr || '')
     const monat = String(req.query.monat || '')
     const q = String(req.query.q || '').trim().slice(0, 100)
@@ -620,6 +622,10 @@ export function createApp () {
     const ym = "COALESCE(NULLIF(substr(inv_date, 1, 7), ''), substr(created_at, 1, 7))"
     if (jahr) { where.push(`substr(${ym}, 1, 4) = ?`); args.push(jahr) }
     if (monat) { where.push(`substr(${ym}, 6, 2) = ?`); args.push(monat.padStart(2, '0')) }
+    if (absender) {
+      const like = (v) => v.replace(/[\\%_]/g, '\\$&')
+      if (absender.includes('@')) { where.push('lower(from_addr) = ?'); args.push(absender) } else { where.push("(lower(from_addr) LIKE ? ESCAPE '\\' OR lower(from_addr) LIKE ? ESCAPE '\\')"); args.push('%@' + like(absender), '%.' + like(absender)) }
+    }
     if (q) { where.push('(supplier LIKE ? OR number LIKE ? OR from_addr LIKE ? OR subject LIKE ? OR content LIKE ?)'); args.push(...Array(5).fill(`%${q}%`)) }
     const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
     const rows = db.prepare(`SELECT * FROM invoices ${w} ORDER BY ${ym} DESC, inv_date DESC, id DESC LIMIT 500`).all(...args)
@@ -632,7 +638,7 @@ export function createApp () {
       pruefen: db.prepare(`SELECT COUNT(*) n FROM invoices WHERE ${SQL_CHECK}`).get().n
     }
     const unclear = unclearSenders()
-    const tabUrl = (b) => '/rechnungen?' + new URLSearchParams({ bereich: b, ...(jahr ? { jahr } : {}), ...(monat ? { monat } : {}), ...(q ? { q } : {}) })
+    const tabUrl = (b) => '/rechnungen?' + new URLSearchParams({ bereich: b, ...(jahr ? { jahr } : {}), ...(monat ? { monat } : {}), ...(q ? { q } : {}), ...(absender && b !== 'absender' ? { absender, status } : {}) })
     const tabsHtml = `<nav class="tabs inv-tabs" aria-label="Bereich">${[
       ['geschaeft', `🏢 Geschäftlich${tabN.geschaeft ? ` (${tabN.geschaeft} offen)` : ''}`],
       ['privat', `🏠 Privat (${tabN.privat}${tabN.privatOffen ? `, ${tabN.privatOffen} offen` : ''})`],
@@ -657,10 +663,10 @@ export function createApp () {
         (Einstellungen → Rechnungen → Merkmale) – offene Rechnungen werden sofort umgestellt, private beim nächsten Durchlauf abgelegt. „Gemischt“ heißt: jede Rechnung einzeln prüfen, der Absender verschwindet aus dieser Liste.
         Domain = gilt für alle Adressen dieser Firma; bei Gmail, GMX &amp; Co. nur für die eine Adresse. Scans haben keinen Absender und stehen nicht hier.</p>
       ${unclear.length ? `<div class="table-wrap"><table class="tbl senders"><thead><tr><th>Absender</th><th>Rechnungen</th><th>Bisher</th><th></th></tr></thead><tbody>
-        ${unclear.map(g => `<tr><td><div class="from">${esc(g.name)}</div><div class="small muted"><span class="pill">${esc(g.kind)}</span> ${esc(g.key)}${g.kind === 'Domain' ? ` · z. B. ${esc(g.addrs.join(', '))}` : ''}</div>
+        ${unclear.map(g => `<tr><td><div class="from"><a href="/rechnungen?${new URLSearchParams({ absender: g.key })}" title="Alle ${g.n} Rechnungen dieses Absenders ansehen">${esc(g.name)}</a></div><div class="small muted"><span class="pill">${esc(g.kind)}</span> ${esc(g.key)}${g.kind === 'Domain' ? ` · z. B. ${esc(g.addrs.join(', '))}` : ''}</div>
             ${g.contents.length ? `<div class="small muted">${g.contents.map(esc).join(' · ')}</div>` : ''}</td>
-          <td class="nowrap">${g.n} · ${money(g.sum)}<div class="small muted">zuletzt ${esc(fmtD(g.last))}</div></td>
-          <td class="small">${[g.check ? `<span class="check-text">❓ ${g.check} zu prüfen</span>` : '', g.business ? `${g.business} geschäftlich` : '', g.private ? `${g.private} privat` : ''].filter(Boolean).join('<br>')}</td>
+          <td class="nowrap">${g.n} · ${money(g.sum)}<div class="small muted" title="Datum der neuesten Rechnung von diesem Absender">neueste ${esc(fmtD(g.last))}</div><a class="small" href="/rechnungen?${new URLSearchParams({ absender: g.key })}">ansehen ›</a></td>
+          <td class="small">${[g.check ? `<span class="check-text">❓ ${g.check} nicht zugeordnet</span>${g.checkSt && Object.keys(g.checkSt).some(k => k !== 'open' && k !== 'error') ? `<br><span class="muted">${Object.entries(g.checkSt).map(([k, n]) => `${n} ${esc((INV_STATUS[k] || k).toLowerCase())}`).join(', ')}</span>` : ''}` : '', g.business ? `${g.business} geschäftlich` : '', g.private ? `${g.private} privat` : ''].filter(Boolean).join('<br>')}</td>
           <td class="nowrap">${btns(g.key)}</td></tr>`).join('')}
         </tbody></table></div>` : '<section class="card"><p class="muted">Alle Rechnungsabsender sind zugeordnet. 🎉</p></section>'}
       ${mixed.length ? `<section class="card"><h2>Als „gemischt“ markiert</h2><p class="muted small">Rechnungen dieser Absender werden jedes Mal einzeln geprüft (KI bzw. Stichwörter entscheiden).</p>
@@ -683,7 +689,7 @@ export function createApp () {
         <td><div class="from">${esc(r.supplier || r.from_addr || '?')}${r.brand ? ` <span class="pill brand">${esc(r.brand)}</span>` : ''}</div>
           <div class="small muted">${r.number ? 'Nr. ' + esc(r.number) : 'ohne Nummer'}${r.einvoice ? ` <span class="pill info">${r.einvoice === 'xrechnung' ? 'XRechnung' : 'ZUGFeRD'}</span>` : ''}
           · ${r.source === 'scan' ? 'Scan' : esc(accName[r.account_id] || 'Mail')}
-          ${r.risk ? ' · <span class="bad">Vorschau gesperrt</span>' : r.file ? ` · <a href="/rechnungen/${r.id}/datei" target="_blank" rel="noopener">${/\.xml$/i.test(r.file) ? 'XML' : 'PDF'} ansehen</a>` : ' · <span class="bad">kein Beleg</span>'}</div></td>
+          ${r.risk ? ' · <span class="bad">Vorschau gesperrt</span>' : r.file ? ` · <a href="/rechnungen/${r.id}/datei" target="_blank" rel="noopener">${/\.xml$/i.test(r.file) ? 'XML' : 'PDF'} ansehen</a>` : ' · <span class="bad">kein Beleg</span>'}${r.source === 'mail' && r.account_id && r.folder && r.uid && s.features.webmail ? ` · <a href="/post/${r.account_id}?${new URLSearchParams({ ordner: r.folder, uid: r.uid })}" title="Die Mail im Mail-Programm öffnen">Mail öffnen</a>` : ''}</div></td>
         <td><div class="what">${esc(r.content || r.subject || '–')}</div>
           ${r.status === 'blocked' ? `<div class="risk bad small">⚠ ${esc(r.hint || 'gesperrt')}</div>` : ''}
           ${isOpen(r) ? `<div class="small ${r.suggestion === 'check' ? 'check-text' : r.suggestion === 'private' ? 'warn-text' : 'muted'}">${r.suggestion === 'check' ? '❓ Bitte prüfen: Firma oder privat?' : r.suggestion === 'private' ? 'Vorschlag: privat' : 'Vorschlag: geschäftlich' + (r.brand ? ' (' + esc(r.brand) + ')' : '')}${r.hint && /^(Absender „|Stichwort „|aus (gewerblichem|privatem) Postfach|von dir|aus Privat|Merkmal|bisher)/.test(r.hint) ? ' · ' + esc(r.hint) : ''}</div>`
@@ -735,8 +741,9 @@ export function createApp () {
     ${bereich === 'privat' ? '' : `<p class="muted">Nichts geht von selbst zu Lexware – erst wenn du hier auf „Ab zu Lexware“ klickst. Zum Prüfen markierte (❓) und private Rechnungen werden beim Monats-Knopf nicht mitgeschickt.</p>`}
     ${target ? '' : '<div class="alert info">Noch kein Sammel-Postfach gewählt – <a href="/einstellungen#rechnungen">Einstellungen → Rechnungen</a>.</div>'}
     ${hasSecret('lexwareKey') || bereich === 'privat' ? '' : '<div class="alert info">Noch kein Lexware-Schlüssel hinterlegt – „Ab zu Lexware“ geht erst danach (<a href="/einstellungen#rechnungen">Einstellungen</a>).</div>'}
+    ${absender ? `<div class="alert info">Nur Rechnungen von <b>${esc(absender)}</b> (alle Zustände, auch „Ohne Beleg“ und „Jahr abgeschlossen“). <a href="/rechnungen?bereich=absender">‹ zurück zu „Absender zuordnen“</a> · <a href="/rechnungen">Filter aufheben</a></div>` : ''}
     <form method="get" action="/rechnungen" class="filters">
-      <input type="hidden" name="bereich" value="${esc(bereich)}">
+      <input type="hidden" name="bereich" value="${esc(bereich)}">${absender ? `<input type="hidden" name="absender" value="${esc(absender)}">` : ''}
       <select name="status">${options(statusOpts, status)}</select>
       ${bereich !== 'privat' && companies.length > 1 ? `<select name="zuordnung"><option value="">Alle Firmen</option>${options(companies.map(c => [c, c]), zu)}</select>` : ''}
       <select name="jahr"><option value="">Alle Jahre</option>${options(years.map(y => [y, y]), jahr)}</select>

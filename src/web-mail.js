@@ -36,6 +36,30 @@ async function folders (req, acc, fresh = false) {
   return list
 }
 
+// Ordner als Baum: Ordner mit Unterordnern lassen sich auf- und zuklappen (Zustand je Gerät merkt sich app.js).
+// Offen ist anfangs: oberste Ebene und alles, was den gerade gewählten Ordner enthält. Zugeklappt zeigt die Zahl alle Ungelesenen darunter.
+function folderTree (accId, list, current) {
+  const byPath = new Map(list.map(f => [f.path, { ...f, kids: [] }]))
+  const roots = []
+  for (const f of byPath.values()) {
+    const parts = f.path.split(f.delimiter || '/')
+    let parent = null
+    for (let i = parts.length - 1; i > 0 && !parent; i--) parent = byPath.get(parts.slice(0, i).join(f.delimiter || '/')) || null
+    if (parent) parent.kids.push(f); else roots.push(f)
+  }
+  const total = (n) => n.unseen + n.kids.reduce((x, k) => x + total(k), 0)
+  const contains = (n) => n.path === current || n.kids.some(contains)
+  const link = (n, cls) => `<a href="/post/${accId}?${q({ ordner: n.path })}"${n.path === current ? ' class="on"' : ''}><span>${esc(n.name)}</span>${cls}</a>`
+  const item = (n, lvl) => {
+    if (!n.kids.length) return `<li class="d${Math.min(lvl, 4)}">${link(n, n.unseen ? `<b class="cnt">${n.unseen}</b>` : '')}</li>`
+    const t = total(n)
+    const open = lvl === 0 || contains(n)
+    return `<li class="d${Math.min(lvl, 4)} tree"><details data-fold="${esc(n.path)}"${contains(n) ? ' data-keep="1"' : ''}${open ? ' open' : ''}><summary><span class="tw" title="Auf-/zuklappen" aria-hidden="true"></span>${link(n, `${n.unseen ? `<b class="cnt own">${n.unseen}</b>` : ''}${t ? `<b class="cnt sub" title="${t} ungelesen in diesem Ordner und darunter">${t}</b>` : ''}`)}</summary>
+      <ul>${n.kids.map(k => item(k, lvl + 1)).join('')}</ul></details></li>`
+  }
+  return `<ul class="ftree" data-acc="${accId}">${roots.map(r => item(r, 0)).join('')}</ul>`
+}
+
 export function registerMail (app) {
   // Postfach des Nutzers laden (gehört immer dem angemeldeten Nutzer – andere Datenbanken sind gar nicht erreichbar)
   const withAcc = async (req, res, next) => {
@@ -63,7 +87,7 @@ export function registerMail (app) {
   // Linke Spalte: alle Postfächer, beim offenen die Ordner
   const sidebar = (req) => {
     const accs = listAccounts()
-    const folderList = `<ul>${req.folders.map(f => `<li class="d${Math.min(f.depth, 4)}"><a href="/post/${req.acc.id}?${q({ ordner: f.path })}"${f.path === req.folder ? ' class="on"' : ''}><span>${esc(f.name)}</span>${f.unseen ? `<b class="cnt">${f.unseen}</b>` : ''}</a></li>`).join('')}</ul>`
+    const folderList = folderTree(req.acc.id, req.folders, req.folder)
     return `<aside class="mail-side"><a class="btn primary block" href="/post/neu?postfach=${req.acc.id}">✎ Neue Mail</a>
       <details class="mail-folders" open><summary>${esc(accs.length > 1 ? 'Postfächer' : accountLabel(req.acc))} <span class="muted small">· ${esc(accs.length > 1 ? accountLabel(req.acc) + ' · ' : '')}${esc(((req.folders.find(f => f.path === req.folder) || {}).name) || req.folder)}</span></summary>
       ${accs.length > 1

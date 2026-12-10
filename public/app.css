@@ -361,3 +361,18 @@ details.cat > summary > * { min-width: 0; max-width: 100%; }
 .card.ask select { max-width: 100%; }
 .card.ask .row > select { flex: 1 1 220px; min-width: 0; width: auto; }
 .card.ask .row > * { max-width: 100%; }
+/* Ordner-Baum im Mail-Programm */
+.ftree details > summary { list-style: none; display: flex; align-items: center; position: relative; }
+.ftree details > summary::-webkit-details-marker { display: none; }
+.ftree details > summary > a { flex: 1; min-width: 0; }
+.ftree .tw { position: absolute; left: 0; top: 0; bottom: 0; width: 22px; cursor: pointer; display: flex; align-items: center; justify-content: center; color: var(--muted); z-index: 1; }
+.ftree .tw::before { content: '▸'; font-size: 12px; transition: transform .15s; }
+.ftree details[open] > summary .tw::before { transform: rotate(90deg); }
+.ftree .tw:hover { color: var(--text); }
+.ftree ul { list-style: none; margin: 0; padding: 0; }
+.mail-folders .ftree li a { padding-left: 24px; }
+.mail-folders .ftree li.d1 a { padding-left: 38px; } .mail-folders .ftree li.d2 a { padding-left: 52px; } .mail-folders .ftree li.d3 a, .mail-folders .ftree li.d4 a { padding-left: 64px; }
+.ftree li.d1 > details > summary .tw { left: 14px; } .ftree li.d2 > details > summary .tw { left: 28px; } .ftree li.d3 > details > summary .tw, .ftree li.d4 > details > summary .tw { left: 40px; }
+.ftree details:not([open]) > summary .cnt.own { display: none; }
+.ftree details[open] > summary .cnt.sub { display: none; }
+.ftree .cnt.sub { opacity: .75; }
