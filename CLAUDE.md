@@ -36,7 +36,9 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
 - Node 22 (ESM), Express 5, `node:sqlite`, `imapflow`, `mailparser`. Oberfläche serverseitig (kein Framework), `public/app.js` ohne Inline-Skripte (CSP).
 - `src/db.js` Tabellen: kv, users, sessions, **mails** (Schlüssel Message-ID; status planned|moved|kept|undone|error|gone, folder/uid/uidvalidity = wo zuletzt gesehen),
   **rules** (sender|domain → target, state suggest|active|off, hits, conflicts, origin outlook|ui|hand|gemischt), **examples**, **contacts**, log.
-- `src/config.js`: Vorgaben, Kategorien mit **festen IDs** (kunden, lieferanten, rechnungen, versand, system, newsletter, ausmisten) + 'inbox'.
+- `src/config.js`: Vorgaben, Kategorien mit **festen IDs** (kunden, anfragen, akquise, lieferanten, rechnungen, versand, software, immobilien, system, newsletter, ausmisten,
+  `special` klaeren/status – wählt die KI nie, `system` spam/verdacht) + 'inbox'. Immobilien-Unterordner sind **abgeleitet** (`virtual`, ID `im_<obj>_<sub>`, `path`), werden nie gespeichert.
+  Listen: `kiCategories` (KI), `editableCategories` (Ordner-Formular), `targetCategories` (Korrektur-Ziele), `activeCategories` (anlegen/Map). Hauptordner-Ort `folderBase` root|inbox|top → `baseParts`.
   Ordnernamen ohne `/ \ . & ? …` (`cleanFolderName`). Pfade als Array → imapflow setzt Trennzeichen/Namensraum (z. B. `INBOX.`).
 - `src/worker.js` Durchlauf: (1) `watchFolders` – neue UIDs in Sortiert-Ordnern > lastUid (kv `watch`): bekannte Mail mit anderem Ziel = Korrektur,
   unbekannte = von Hand einsortiert (Beispiel). Erstes Mal nur Ausgangsstand. (2) `processInbox` – unbekannte UIDs, neueste zuerst, Batch Tag/Nacht;
@@ -59,6 +61,8 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
 - IMAP: GreenMail standalone (Maven Central `com.icegreen:greenmail-standalone`), `-Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap
   -Dgreenmail.users=michael:geheim@flexisticker.test -Dgreenmail.users.login=email` (IMAP 3143 ohne TLS, Trennzeichen „.“, belegt Port 8080!).
 - Ollama: kleiner Mock (Stichwörter → Kategorie, folgt Beispielen mit gleichem Absender). Server: `DATA_DIR=<tmp> PORT=8199 node src/index.js`.
+- **`npm test`** (`tests/*.test.mjs`, node:test, leerer Temp-Datenordner) – läuft im Job `security` vor dem Build. Neue Rechen-/Prüflogik dort mit Test absichern.
+- GreenMail-Eigenheit: `DELETE` eines Ordners, den noch eine (alte) Sitzung geöffnet hat, trennt die Verbindung (NPE in GreenMail) – darum löscht der Ordner-Umzug erst ganz am Ende.
 - Alle POSTs brauchen das `csrf`-Feld aus einer Seite + Cookie.
 
 ## Stand
@@ -299,3 +303,14 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
 - **2.13.1 (10.12.2026): Auslieferung repariert + Versionierung.** Seit 2.10.0 (08.12.) scheiterte jeder Build im Job `security`: Trivy fand im nackten Basisimage `node:22-slim` eine
   kritische Lücke im mitgelieferten npm (cross-spawn) → Michael hatte noch 2.9.1 (keine „Art des Postfachs“). Jetzt wie bei Vedly: npm/corepack im Dockerfile entfernt, Trivy prüft das **fertige** Image
   (`docker build -t postwart-scan .`). Neu: Version im Kopf (Link `/neu`, rot „Update verfügbar“ aus `updateCheck`), Seite „Was ist neu“, `src/changelog.js` (VERSION fällt ohne `APP_VERSION` darauf zurück).
+- **2.14.0 (10.12.2026): Anfragen, Immobilien, Status-Mails, Paperless, Ordner-Ort.** Neue Dateien: `inquiry.js` (Formular-Erkennung, Gesendet-Partner `correspondents`, Werbe-Wörter,
+  Objekt-Erkennung Anschrift/Absender/Stichwort → gelernt kv `reSender`), `folders.js` (Umzug kv `folderMove`, je Postfach `done`, nur scharf; Ordner löschen erst nach dem Umzug),
+  `status.js` (Gesendet-Scan kv `sentWatch`, `refreshAnswered`, Status-Mail per APPEND mit Kopf `X-Postwart-Status: 1`, `\Flagged`, Tabelle `status_mails`; kv `statusSince` = erster Lauf minus `maxAgeDays`;
+  gelesen [+ alle Anfragen beantwortet/erledigt bei `moveWhen=answered`] → Ordner „Alte Status-Mails“), `paperless.js` (nur `virtual`-Kategorie mit `paperless`, nie Postfach-Art gewerblich/Objekt `business`/
+  geschäftlicher Absender/Firma im Text oder PDF, nie `risk ≥ warnThreshold`, nur `%PDF-`, `scanAttachment`+`pdfRisk`, neu geschrieben mit pdf-lib (Annots/AA weg, nur Seiten kopiert, danach erneut `pdfRisk`),
+  Dateiname selbst erzeugt + `path.resolve`-Prüfung, `.part` → umbenennen, doppelte über SHA-256 `paperless_docs`), `web-events.js` (Seiten `/fragen`, `/anfragen`, Einstellungen Hauptordner/Immobilien/
+  Anfragen/Status/Paperless – Paperless nur Verwalter + Heimnetz, Pfad absolut und nicht Datenordner/Wurzel). `classify.js` neu: Feld `ereignis`, Kontaktformular nie Werbung unter `minConfidenceTrash`,
+  Gesprächspartner nie Werbung, unsicher → `klaeren` mit `suggestion`. Michaels Installation (`isExempt`) bekommt einmalig die Objekte „Wohnung Irene“ und „HAUS Privat“ (kv `realEstateSeeded`, Merkmale leer).
+  Getestet (GreenMail + Ollama-Mock + Playwright 1280/390): Formular → Anfragen, SEO → Angebote an mich, Hausgeld → Wohnung Irene/Abrechnungen + PDF in Paperless, PDF mit JavaScript → Verdacht,
+  PDF mit „Flexisticker“ → nicht übergeben, unklar → Zu klären → „Postwart fragt“ → Kunden (Regel fest), Auftrag → Status-Mail, gelesen + erledigt → „Alte Status-Mails“, Umzug Posteingang → Sortiert (alle Mails).
+  **Nicht getestet:** echter Mailserver (Gesendet-Ordner-Erkennung „beantwortet“, Ordner löschen), echtes Ollama-Modell (Ereignis-Erkennung), echter Paperless-Import, Windows-Freigabe mit Passwort.

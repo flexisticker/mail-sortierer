@@ -1,12 +1,14 @@
 // Lernen aus Korrekturen: feste Absender-Regeln + Beispiele für die KI. Das Modell selbst wird nicht trainiert.
 import { db, now, log } from './db.js'
 import { getConfig, targetLabel } from './config.js'
+import { noteObjectSender } from './inquiry.js'
 
 // Freemail-Domains: hier sagt die Domain nichts über den Absender aus
 export const FREEMAIL = new Set(('gmail.com googlemail.com gmx.de gmx.net gmx.at gmx.ch web.de t-online.de outlook.com outlook.de hotmail.com hotmail.de ' +
   'live.com live.de yahoo.com yahoo.de icloud.com me.com mac.com aol.com aol.de freenet.de mail.de posteo.de arcor.de online.de 1und1.de vodafone.de proton.me protonmail.com').split(' '))
 
 export function addExample (mail, target, previous, origin) {
+  if (target === 'klaeren' || target === 'status') return
   db.prepare(`INSERT INTO examples (msgid, from_addr, domain, subject, snippet, target, previous, origin, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(mail.msgid || null, mail.from_addr || '', mail.domain || '', String(mail.subject || '').slice(0, 300),
     String(mail.snippet || '').slice(0, 500), target, previous || null, origin, now())
@@ -15,7 +17,12 @@ export function addExample (mail, target, previous, origin) {
 // Absender-Regel nachführen. Gleiche Korrektur mehrmals → Regel gilt fest; widersprüchliche Korrekturen → Regel aus (gemischter Absender)
 export function learnSender (addr, target, origin) {
   if (!addr || !addr.includes('@')) return null
+  // Zu klären / Status-Mails: daraus wird nichts gelernt
+  if (target === 'klaeren' || target === 'status') return null
   const cfg = getConfig()
+  // Immobilien: Absender merkt sich auch das Objekt (für Mails ohne Anschrift/Merkmal)
+  const vc = String(target).startsWith('im_') ? cfg.categories.find(c => c.id === target) : null
+  if (vc) noteObjectSender(addr, vc.obj)
   const need = Math.max(1, Number(cfg.ruleAfter) || 2)
   const r = db.prepare("SELECT * FROM rules WHERE kind = 'sender' AND value = ?").get(addr)
   const t = now()

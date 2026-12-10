@@ -30,6 +30,16 @@ if (isExempt() && !kvGet('neutralDefaultsMigrated')) {
   }
   kvSet('neutralDefaultsMigrated', true)
 }
+// 2.14: Eigeninstallation – die beiden Immobilien anlegen (Merkmale trägt Michael selbst ein)
+if (isExempt() && !kvGet('realEstateSeeded')) {
+  const c = kvGet('config', null) || {}
+  const re = c.realEstate || {}
+  if (!Array.isArray(re.objects) || !re.objects.length) {
+    c.realEstate = { ...re, objects: [{ id: 'irene', name: 'Wohnung Irene', addresses: '', senders: '', words: '', business: false }, { id: 'haus', name: 'HAUS Privat', addresses: '', senders: '', words: '', business: false }] }
+    kvSet('config', c)
+  }
+  kvSet('realEstateSeeded', true)
+}
 const app = createApp()
 app.listen(PORT, () => {
   log('info', `Postwart ${VERSION} gestartet (Port ${PORT})`)

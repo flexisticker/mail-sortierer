@@ -13,7 +13,8 @@ import { registerLogin, mfaLocked } from './web-login.js'
 import { registerAdmin } from './web-admin.js'
 import { registerMail } from './web-mail.js'
 import { registerCompose } from './web-compose.js'
-import { PLATFORM, getConfig, saveConfig, companyList, activeCategories, targetLabel, cleanFolderName, DEFAULT_CONFIG } from './config.js'
+import { PLATFORM, getConfig, saveConfig, companyList, activeCategories, targetCategories, editableCategories, targetLabel, cleanFolderName, DEFAULT_CONFIG, FOLDER_BASES } from './config.js'
+import { registerEvents, eventCounts, folderBaseSection, realEstateSection, inquirySection, statusSection, paperlessSection } from './web-events.js'
 import { setSecret, hasSecret } from './secrets.js'
 import { page, esc, csrf, fmtDate, options, STATUS_LABEL, SOURCE_LABEL, manageHome, VERSION, updateAvailable } from './html.js'
 import { updateState } from './updates.js'
@@ -135,6 +136,8 @@ export function createApp () {
     s.home = isHome(req)
     withUser(user, next)
   })
+  // Offene Anfragen und Fragen für die Navigation
+  app.use((req, res, next) => { if (req.method === 'GET') req.session.counts = eventCounts(); next() })
   // Reiter „Rechnungen“ nur zeigen, wenn er genutzt wird (Sammel-Postfach gewählt oder schon Rechnungen da)
   app.use((req, res, next) => {
     const s = req.session
@@ -157,7 +160,7 @@ export function createApp () {
   registerMail(app)
 
   // Sortier-Seiten nur mit Freigabe „Sortierung sehen“ (Verwalter immer)
-  for (const p of ['/uebersicht', '/mails', '/gelernt', '/protokoll', '/regeln', '/beispiele', '/kontakte', '/rechnungen-gelernt']) app.use(p, needFeature('manage', 'Die Sortier-Übersicht'))
+  for (const p of ['/uebersicht', '/fragen', '/anfragen', '/mails', '/gelernt', '/protokoll', '/regeln', '/beispiele', '/kontakte', '/rechnungen-gelernt']) app.use(p, needFeature('manage', 'Die Sortier-Übersicht'))
 
   // Start: das Mail-Programm (ohne Postfach bzw. ohne Mail-Freigabe die Verwaltung)
   app.get('/', (req, res) => {
@@ -178,6 +181,8 @@ export function createApp () {
         <ul>${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></section>`).join('')}</div>`
     res.send(page({ title: 'Was ist neu?', body, session: req.session, path: '/neu' }))
   })
+
+  registerEvents(app)
 
   // --- Übersicht ---
   app.get('/uebersicht', (req, res) => {
@@ -306,7 +311,7 @@ export function createApp () {
     const total = db.prepare(`SELECT COUNT(*) n FROM mails ${w}`).get(...args).n
     const per = 100
     const rows = db.prepare(`SELECT * FROM mails ${w} ORDER BY COALESCE(date, created_at) DESC, id DESC LIMIT ? OFFSET ?`).all(...args, per, (pageNo - 1) * per)
-    const targets = [['inbox', 'Posteingang'], ...activeCategories(cfg).map(c => [c.id, c.name])]
+    const targets = [['inbox', 'Posteingang'], ...targetCategories(cfg).map(c => [c.id, c.name])]
     const qs = (p) => { const u = new URLSearchParams({ ...(status && { status }), ...(ordner && { ordner }), ...(quelle && { quelle }), ...(konto && { postfach: konto }), ...(q && { q }), seite: p }); return '/mails?' + u }
     const here = req.originalUrl
     const body = `
@@ -429,7 +434,7 @@ export function createApp () {
     const examples = db.prepare('SELECT * FROM examples ORDER BY id DESC LIMIT 150').all()
     const invEx = db.prepare('SELECT * FROM inv_examples ORDER BY id DESC LIMIT 100').all()
     const contacts = db.prepare('SELECT target, COUNT(*) n FROM contacts GROUP BY target').all()
-    const targets = [['inbox', 'Posteingang'], ...activeCategories(cfg).map(c => [c.id, c.name])]
+    const targets = [['inbox', 'Posteingang'], ...targetCategories(cfg).map(c => [c.id, c.name])]
     const STATE = { active: 'gilt', suggest: 'Vorschlag', off: 'aus' }
     const ORIGIN = { outlook: 'aus Outlook', ui: 'in der Oberfläche', hand: 'von Hand angelegt', gemischt: 'gemischter Absender' }
     const body = `
@@ -819,7 +824,7 @@ export function createApp () {
       const L = licenseState()
       if (L.exempt) return ''
       const label = { trial: 'Testzeitraum', active: 'Aktiv', trialover: 'Test abgelaufen', expired: 'Abgelaufen', lease: 'Nicht bestätigt', revoked: 'Gesperrt', invalid: 'Ungültig', nomodule: 'Modul fehlt', released: 'Freigegeben' }[L.state] || L.state
-      return `<section class="card" id="lizenz"><h2>Lizenz</h2>
+      return `<section class="card" id="lizenz" data-group="allgemein"><h2>Lizenz</h2>
       <p>Status: <span class="pill ${L.state === 'active' ? 'good' : L.full ? 'warn' : 'bad'}">${esc(label)}</span>${L.license ? ` · ${esc(L.license.company)} · Schlüssel …${esc(L.license.keyHint)}${L.license.validUntil ? ' · gültig bis ' + esc(new Date(L.license.validUntil).toLocaleDateString('de-DE')) : ''}` : ''}</p>
       ${L.message ? `<p class="${L.full ? 'muted' : 'bad'}">${esc(L.message)}</p>` : ''}
       <p class="muted small">Postwart wird über die Vedly-Lizenz freigeschaltet (Modul „Postwart“). Ohne Lizenz läuft nach dem Test nur noch der Probelauf. Installations-ID: <code>${esc(L.installId)}</code></p>
@@ -857,7 +862,8 @@ export function createApp () {
     const body = `
     <h1>Einstellungen</h1>
     <div class="set-wrap"><nav class="set-nav" aria-label="Bereiche der Einstellungen">
-      ${[['betrieb', 'allgemein', 'Allgemein'], ['postfaecher', 'postfaecher', 'Postfächer'], ['sortieren', 'sortieren', 'Sortieren'], ['ordner', 'ordner', 'Ordner'],
+      ${[['betrieb', 'allgemein', 'Allgemein'], ['postfaecher', 'postfaecher', 'Postfächer'], ['sortieren', 'sortieren', 'Sortieren'], ['hauptordner', 'ordner', 'Ordner'], ['anfragen', 'anfragen', 'Anfragen &amp; Status'],
+        ...(s.admin ? [['paperless', 'paperless', 'Paperless']] : []),
         ...(s.features.invoices ? [['rechnungen', 'rechnungen', 'Rechnungen']] : []), ['sicherheit', 'sicherheit', 'Sicherheit'], ['konto', 'konto', 'Mein Konto']]
         .map(([id, g, l]) => `<a href="#${id}" data-tab="${g}">${l}</a>`).join('')}
     </nav><div class="set-body">
@@ -961,14 +967,15 @@ export function createApp () {
         <div class="row span"><button class="btn primary">Speichern</button></div>
       </form></section>
 
-    ${!s.features.folders ? `<section class="card" id="ordner" data-group="ordner"><h2>Ordner</h2><p class="muted">Die Mails werden in diese Ordner unter „${esc(cfg.root)}“ sortiert. Ändern kann sie der Verwalter.</p>
+    ${s.features.folders ? folderBaseSection(cfg, s) : ''}
+    ${!s.features.folders ? `<section class="card" id="ordner" data-group="ordner"><h2>Ordner</h2><p class="muted">Die Mails werden in diese Ordner (${esc(FOLDER_BASES[cfg.folderBase])}${cfg.folderBase === 'root' ? ` „${esc(cfg.root)}“` : ''}) sortiert. Ändern kann sie der Verwalter.</p>
       <ul>${activeCategories(cfg).map(c => `<li><b>${esc(c.name)}</b> <span class="muted small">${esc(c.desc)}</span></li>`).join('')}</ul></section>` : `<section class="card" id="ordner" data-group="ordner"><h2>Ordner</h2>
-      <p class="muted">Die Ordner liegen unter „${esc(cfg.root)}“ in jedem Postfach und erscheinen in Outlook. Die Beschreibung ist das, was die KI über den Ordner weiß – je genauer, desto besser. Wird ein Name geändert, legt Postwart einen neuen Ordner an; der alte bleibt (in Outlook umbenennen oder löschen).</p>
+      <p class="muted">Die Ordner liegen ${esc(FOLDER_BASES[cfg.folderBase])}${cfg.folderBase === 'root' ? ` „${esc(cfg.root)}“` : ''} in jedem Postfach und erscheinen in Outlook. Die Beschreibung ist das, was die KI über den Ordner weiß – je genauer, desto besser. Wird ein Name geändert, legt Postwart einen neuen Ordner an; der alte bleibt (in Outlook umbenennen oder löschen).</p>
       <form method="post" action="/einstellungen/ordner" class="form">${csrf(s)}
-        <label>Hauptordner<input name="root" value="${esc(cfg.root)}" maxlength="60" required></label>
-        ${cfg.categories.map(c => `<details class="cat"><summary><b>${esc(c.name)}</b>${c.custom ? ' <span class="pill">eigener Ordner</span>' : ''}${c.system ? ' <span class="pill warn">Sicherheit</span>' : ''}${c.off ? ' <span class="pill">nicht verwendet</span>' : ''}${c.afterRead && !c.off ? ' <span class="pill info">📖 nach dem Lesen</span>' : ''}<span class="cat-desc muted small">${esc(c.desc)}</span></summary>
+        ${editableCategories(cfg).map(c => `<details class="cat"><summary><b>${esc(c.name)}</b>${c.custom ? ' <span class="pill">eigener Ordner</span>' : ''}${c.system ? ' <span class="pill warn">Sicherheit</span>' : ''}${c.special ? ' <span class="pill info">Postwart</span>' : ''}${c.off ? ' <span class="pill">nicht verwendet</span>' : ''}${c.afterRead && !c.off ? ' <span class="pill info">📖 nach dem Lesen</span>' : ''}<span class="cat-desc muted small">${esc(c.desc)}</span></summary>
           <label>Name<input name="name_${c.id}" value="${esc(c.name)}" maxlength="60" required></label>
           ${c.system ? `<p class="muted small">${esc(c.desc)} Diesen Ordner füllt nur die Sicherheitsprüfung (Einstellungen → Sicherheit), nie die KI.</p>`
+            : c.special ? `<p class="muted small">${esc(c.desc)}</p><label class="check"><input type="checkbox" name="off_${c.id}" value="1"${chk(c.off)}> nicht verwenden${c.id === 'klaeren' ? ' (unsichere Mails bleiben dann im Posteingang)' : ' (Status-Mails bleiben dann im Posteingang)'}</label>`
             : `<label>Beschreibung für die KI – was gehört hier rein?<textarea name="desc_${c.id}" rows="2" maxlength="600">${esc(c.desc)}</textarea></label>
           <div class="row wrap"><label class="check"><input type="checkbox" name="off_${c.id}" value="1"${chk(c.off)}> nicht verwenden</label>
           <label class="check" title="Ungelesene Mails dieses Ordners bleiben im Posteingang und wandern erst, wenn du sie gelesen hast"><input type="checkbox" name="read_${c.id}" value="1"${chk(c.afterRead)}> 📖 erst nach dem Lesen einsortieren</label>
@@ -981,6 +988,10 @@ export function createApp () {
         <label class="span">Was gehört hier rein? (für die KI)<textarea name="desc" rows="2" maxlength="600" required placeholder="z. B. Gewinnspiele, Verlosungen, „Sie haben gewonnen“-Mails"></textarea></label>
         <div class="row span"><button class="btn primary">Anlegen</button></div>
       </form></section>`}
+    ${s.features.folders ? realEstateSection(cfg, s) : ''}
+    ${inquirySection(cfg, s)}
+    ${statusSection(cfg, s)}
+    ${paperlessSection(cfg, s)}
 
     <section class="card" id="sicherheit" data-group="sicherheit"><h2>Sicherheit</h2>
       <p class="muted">Jede Mail wird vor allem anderen geprüft: gefährliche Anhänge (Programme, Makros, getarnte Dateien, Archive mit Passwort), PDFs mit Skripten, gefälschte Absender und Links, nachgemachte Domains, Druck plus Passwortabfrage, Absender-Prüfung des Mailservers (SPF/DKIM/DMARC). Anhänge werden dabei nie geöffnet. Verdächtige Mails kommen nach „${esc(targetLabel('verdacht', cfg))}“, Spam nach „${esc(targetLabel('spam', cfg))}“ – gelöscht wird nichts.</p>
@@ -1164,21 +1175,21 @@ export function createApp () {
     const b = req.body
     const cfg = getConfig()
     if (b.reset === '1') {
-      saveConfig({ categories: cfg.categories.filter(c => c.custom) })
+      saveConfig({ categories: editableCategories(cfg).filter(c => c.custom) })
       return back(res, '/einstellungen#ordner', { msg: 'Vorgaben wiederhergestellt.' })
     }
-    const root = cleanFolderName(b.root) || 'Sortiert'
-    const cats = cfg.categories.filter(c => !(c.custom && b['del_' + c.id] === '1')).map(c => ({
+    const cats = editableCategories(cfg).filter(c => !(c.custom && b['del_' + c.id] === '1')).map(c => ({
       id: c.id, name: cleanFolderName(b['name_' + c.id]) || c.name,
-      desc: c.system ? c.desc : String(b['desc_' + c.id] ?? c.desc).slice(0, 600),
+      desc: c.system || c.special ? c.desc : String(b['desc_' + c.id] ?? c.desc).slice(0, 600),
       off: c.system ? false : b['off_' + c.id] === '1',
-      afterRead: c.system ? false : b['read_' + c.id] === '1'
+      afterRead: c.system || c.special ? false : b['read_' + c.id] === '1'
     }))
+    if (cats.some(c => c.name.toUpperCase() === 'INBOX')) return back(res, '/einstellungen#ordner', { err: 'Ein Ordner darf nicht „INBOX“ heißen.' })
     const names = cats.map(c => c.name.toLowerCase())
     if (new Set(names).size !== names.length) return back(res, '/einstellungen#ordner', { err: 'Zwei Ordner haben denselben Namen.' })
     const removed = cfg.categories.filter(c => c.custom && b['del_' + c.id] === '1')
     for (const c of removed) db.prepare("DELETE FROM rules WHERE target = ? AND kind IN ('sender', 'domain')").run(c.id)
-    saveConfig({ root, categories: cats })
+    saveConfig({ categories: cats })
     back(res, '/einstellungen#ordner', { msg: removed.length ? `Gespeichert, ${removed.length} Ordner entfernt (im Postfach bleibt er bestehen).` : 'Gespeichert.' })
   })
   app.post('/einstellungen/ordner/neu', (req, res) => {
@@ -1189,7 +1200,7 @@ export function createApp () {
     if (cfg.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) return back(res, '/einstellungen#ordner', { err: 'Diesen Ordner gibt es schon.' })
     if (cfg.categories.filter(c => c.custom).length >= 40) return back(res, '/einstellungen#ordner', { err: 'Höchstens 40 eigene Ordner.' })
     const id = 'c_' + crypto.randomBytes(5).toString('hex')
-    saveConfig({ categories: [...cfg.categories.map(c => ({ id: c.id, name: c.name, desc: c.desc, off: c.off })), { id, name, desc, off: false }] })
+    saveConfig({ categories: [...editableCategories(cfg).map(c => ({ id: c.id, name: c.name, desc: c.desc, off: c.off, afterRead: c.afterRead })), { id, name, desc, off: false }] })
     log('info', `Eigener Ordner „${name}“ angelegt`)
     back(res, '/einstellungen#ordner', { msg: `Ordner „${name}“ angelegt – er erscheint beim nächsten Durchlauf in den scharf geschalteten Postfächern.` })
   })

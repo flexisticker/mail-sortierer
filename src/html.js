@@ -14,24 +14,28 @@ export function updateAvailable () {
 }
 
 // Oben nur: Mail · Rechnungen · Verwaltung. Alles Übrige steckt in der Verwaltung (zweite Zeile).
-const MANAGE_PATHS = ['/uebersicht', '/mails', '/gelernt', '/protokoll']
+const MANAGE_PATHS = ['/uebersicht', '/fragen', '/mails', '/gelernt', '/protokoll']
 const ADMIN_PATHS = ['/einstellungen', '/signaturen', '/verwaltung']
 const inArea = (path, list) => list.some(p => path === p || path.startsWith(p + '/') || path.startsWith(p + '?'))
 export const manageHome = (session) => session.features && session.features.manage ? '/uebersicht' : '/einstellungen'
 
+// Zähler (rot): offene Anfragen, Fragen von Postwart – kommen aus der Sitzung (web.js)
+const badge = (n, title) => n > 0 ? ` <span class="badge" title="${esc(title)}">${n > 99 ? '99+' : n}</span>` : ''
 function navItems (session) {
   const f = session.features || {}
+  const c = session.counts || {}
   return [
     ...(f.webmail ? [['/post', '✉ Mail', (p) => inArea(p, ['/post'])]] : []),
+    ...(f.manage ? [['/anfragen', '★ Anfragen' + badge(c.anfragen, 'offene Anfragen'), (p) => inArea(p, ['/anfragen'])]] : []),
     ...(session.showInvoices ? [['/rechnungen', '€ Rechnungen', (p) => inArea(p, ['/rechnungen'])]] : []),
-    [manageHome(session), '⚙ Verwaltung', (p) => inArea(p, [...MANAGE_PATHS, ...ADMIN_PATHS])]
+    [f.manage && c.fragen ? '/fragen' : manageHome(session), '⚙ Verwaltung' + badge(c.fragen, 'Postwart hat Fragen'), (p) => inArea(p, [...MANAGE_PATHS, ...ADMIN_PATHS])]
   ]
 }
 function subNav (session, path) {
   if (!inArea(path, [...MANAGE_PATHS, ...ADMIN_PATHS])) return ''
   const f = session.features || {}
   const items = [
-    ...(f.manage ? [['/uebersicht', 'Übersicht'], ['/mails', 'Sortierung'], ['/gelernt', 'Gelernt'], ['/protokoll', 'Protokoll']] : []),
+    ...(f.manage ? [['/uebersicht', 'Übersicht'], ['/fragen', 'Postwart fragt' + badge((session.counts || {}).fragen, 'offene Fragen')], ['/mails', 'Sortierung'], ['/gelernt', 'Gelernt'], ['/protokoll', 'Protokoll']] : []),
     ['/einstellungen', 'Einstellungen'],
     ...(f.webmail ? [['/signaturen', 'Signaturen']] : []),
     ...(session.admin ? [['/verwaltung', 'System']] : [])

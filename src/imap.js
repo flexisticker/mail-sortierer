@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import { ImapFlow } from 'imapflow'
 import { simpleParser } from 'mailparser'
 import { accountPassword } from './accounts.js'
+import { baseParts } from './config.js'
 
 const READ_BYTES = 96 * 1024   // so viel von jeder Mail wird gelesen (Anhänge nicht)
 const SNIPPET = 1500
@@ -28,28 +29,33 @@ export async function withClient (acc, fn) {
 }
 
 // Pfad als Teile – imapflow setzt Trennzeichen und Namensraum (z. B. „INBOX.“) selbst
-export function categoryPath (cfg, cat) {
-  return [cfg.root || 'Sortiert', cat.name]
+// Hauptordner: „Sortiert“, direkt unter dem Posteingang (INBOX) oder oberste Ebene; Immobilien haben Unterordner (cat.path).
+export function categoryPath (cfg, cat, base = cfg.folderBase) {
+  return [...baseParts(cfg, base), ...(cat.path || [cat.name])]
 }
 
 export function pathString (client, parts) {
   if (!Array.isArray(parts)) return parts
   const ns = client.namespace || {}
   const p = parts.join(ns.delimiter || '/')
+  if (p.toUpperCase() === 'INBOX') return 'INBOX' // wie imapflow: Posteingang ohne Namensraum
   return ns.prefix && !p.startsWith(ns.prefix) ? ns.prefix + p : p
 }
 
 export async function ensureFolders (client, cfg, cats) {
   const existing = new Set((await client.list()).map(b => b.path))
   const created = []
-  const wanted = [[cfg.root || 'Sortiert'], ...cats.map(c => categoryPath(cfg, c))]
-  for (const parts of wanted) {
-    const p = pathString(client, parts)
-    if (existing.has(p)) continue
-    await client.mailboxCreate(parts)
-    await client.mailboxSubscribe(p).catch(() => {}) // Outlook zeigt oft nur abonnierte Ordner
-    existing.add(p)
-    created.push(p)
+  for (const parts of cats.map(c => categoryPath(cfg, c))) {
+    // auch die Ordner darüber (Hauptordner, Immobilien/<Objekt>) anlegen
+    for (let i = 1; i <= parts.length; i++) {
+      const sub = parts.slice(0, i)
+      const p = pathString(client, sub)
+      if (p === 'INBOX' || existing.has(p)) continue
+      await client.mailboxCreate(sub)
+      await client.mailboxSubscribe(p).catch(() => {}) // Outlook zeigt oft nur abonnierte Ordner
+      existing.add(p)
+      created.push(p)
+    }
   }
   return created
 }
@@ -90,7 +96,7 @@ export async function readMessages (client, uids) {
   if (!uids.length) return out
   const msgs = await client.fetchAll(uids, {
     uid: true, envelope: true, bodyStructure: true, internalDate: true, size: true, flags: true,
-    headers: ['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-auto-response-suppress'],
+    headers: ['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-auto-response-suppress', 'x-postwart-status'],
     source: { start: 0, maxLength: READ_BYTES }
   }, { uid: true })
   for (const m of msgs) {
@@ -135,6 +141,8 @@ export async function readMessages (client, uids) {
       hints: hints.join('; '),
       attNames: att,
       seen: !!(m.flags && m.flags.has('\\Seen')),
+      isStatus: headers.includes('x-postwart-status'), // eigene Status-Mail von Postwart – nie einsortieren
+      attText: '', // wird bei Bedarf (Immobilien) mit Text aus PDF-Anhängen gefüllt
       reply_to: String(((m.envelope && m.envelope.replyTo) || [])[0]?.address || '').toLowerCase().slice(0, 200),
       // nur für die Prüfung im Speicher, wird nicht gespeichert
       _headers: parsed ? parsed.headers : new Map(),

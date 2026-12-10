@@ -172,8 +172,30 @@ db.exec(`CREATE TABLE IF NOT EXISTS inv_examples (
 CREATE INDEX IF NOT EXISTS inv_examples_from ON inv_examples(from_addr);
 CREATE INDEX IF NOT EXISTS inv_examples_domain ON inv_examples(domain);`)          // Sicherheitsbefund des Belegs (JSON) – gesperrt, wenn gesetzt
 
+// Ab 2.14: Ereignisse (Anfrage, Auftrag …), Status-Mails, Gesendet-Adressen, Paperless
+addColumn('mails', 'event', 'TEXT')          // auftrag | anfrage | kontaktformular | reklamation | ''
+addColumn('mails', 'reply_to', 'TEXT')       // Antwort-Adresse (Kontaktformular: der Kunde)
+addColumn('mails', 'suggestion', 'TEXT')     // bei „Zu klären“: Vorschlag der KI
+addColumn('mails', 'reported_at', 'TEXT')    // steht in einer Status-Mail
+addColumn('mails', 'answered_at', 'TEXT')    // beantwortet (Gesendet-Ordner oder \Answered)
+addColumn('mails', 'done_at', 'TEXT')        // von Hand „erledigt“
+addColumn('mails', 'paperless', 'TEXT')      // Ergebnis der Übergabe an Paperless (kurz)
+db.exec(`
+-- Adressen, an die man selbst geschrieben hat (aus den Gesendet-Ordnern): echte Gesprächspartner
+CREATE TABLE IF NOT EXISTS correspondents (addr TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, last_at TEXT);
+-- Status-Mails, die Postwart in den Posteingang gelegt hat
+CREATE TABLE IF NOT EXISTS status_mails (
+  id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, msgid TEXT NOT NULL, uid INTEGER, uidvalidity TEXT,
+  items TEXT NOT NULL, created_at TEXT NOT NULL, moved_at TEXT
+);
+-- An Paperless übergebene Dokumente (Prüfsumme des Originals → nie doppelt)
+CREATE TABLE IF NOT EXISTS paperless_docs (hash TEXT PRIMARY KEY, mail_id INTEGER, file TEXT, created_at TEXT NOT NULL);
+`)
+
 db.exec(`
 CREATE INDEX IF NOT EXISTS mails_status ON mails(status);
+CREATE INDEX IF NOT EXISTS mails_event ON mails(event);
+CREATE INDEX IF NOT EXISTS mails_decision ON mails(decision);
 CREATE INDEX IF NOT EXISTS mails_from ON mails(from_addr);
 CREATE INDEX IF NOT EXISTS mails_folder_uid ON mails(account_id, folder, uidvalidity, uid);
 `)

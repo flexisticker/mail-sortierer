@@ -13,6 +13,10 @@ import { waitsForRead } from './readfirst.js'
 import { handleMailInvoice, processScans, collecting, dropForMail, applyNoDoc, applyOrders, applyAutoPrivate } from './invoice.js'
 import { licensedFull } from './license.js'
 import { cleanupAccount } from './cleanup.js'
+import { migrateFolders } from './folders.js'
+import { scanSent, refreshAnswered, createStatusMail, cleanupStatusMails, noteStatusMail, statusUids } from './status.js'
+import { paperlessTarget, toPaperless } from './paperless.js'
+import { fetchSource } from './imap.js'
 
 const MAX_RUN_MS = 20 * 60 * 1000
 // Nicht vorab vorbereiten: `db` hängt vom Nutzer ab
@@ -27,10 +31,11 @@ function upd (id, fields) {
 function insert (acc, m, d, status, folder, uidvalidity) {
   const t = now()
   db.prepare(`INSERT INTO mails (account_id, msgid, from_addr, from_name, domain, subject, date, snippet, hints, folder, uid, uidvalidity,
-    decision, source, confidence, reason, status, created_at, updated_at, moved_at, risk, risk_reasons)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    decision, source, confidence, reason, status, created_at, updated_at, moved_at, risk, risk_reasons, event, reply_to, suggestion)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(acc.id, m.msgid, m.from_addr, m.from_name, m.domain, m.subject, m.date, m.snippet, m.hints, folder, m.uid, String(uidvalidity),
-      d.decision, d.source, d.confidence ?? null, d.reason || '', status, t, t, null, d.risk ?? null, d.riskReasons ? JSON.stringify(d.riskReasons) : null)
+      d.decision, d.source, d.confidence ?? null, d.reason || '', status, t, t, null, d.risk ?? null, d.riskReasons ? JSON.stringify(d.riskReasons) : null,
+      d.event || null, m.reply_to || null, d.suggestion || null)
   return byMsgid.get(acc.id, m.msgid)
 }
 
@@ -55,7 +60,9 @@ function makeCtx () {
   const clients = new Map()
   return {
     async client (acc) {
-      if (clients.has(acc.id)) return clients.get(acc.id)
+      const old = clients.get(acc.id)
+      if (old && old.usable !== false) return old
+      if (old) old.close()
       const c = connect(acc)
       c.on('error', () => {})
       await c.connect()
@@ -82,6 +89,8 @@ async function watchFolders (acc, client, map, existing, stats) {
       const found = await client.search({ uid: `${st.lastUid + 1}:*` }, { uid: true })
       const uids = (found || []).filter(u => u > st.lastUid).sort((a, b) => a - b).slice(0, 200)
       if (!uids.length) continue
+      // Zu klären / Alte Status-Mails: nur weiterzählen, daraus wird nichts gelernt
+      if (catId === 'klaeren' || catId === 'status') { watch[path].lastUid = Math.max(st.lastUid, ...uids); continue }
       const ids = await readIds(client, uids)
       const unknown = []
       for (const x of ids) {
@@ -123,6 +132,7 @@ async function processInbox (ctx, acc, client, cfg, map, stats, started, budget)
     if (!bases[acc.id] || bases[acc.id].uidValidity !== uv) { bases[acc.id] = { uidValidity: uv, uid: Math.max(0, Number(mb.uidNext) - 1), at: now() }; kvSet('inboxBaseline', bases) }
     const baseline = bases[acc.id].uid
     const known = new Set(db.prepare("SELECT uid FROM mails WHERE account_id = ? AND folder = 'INBOX' AND uidvalidity = ?").all(acc.id, uv).map(r => r.uid))
+    for (const u of statusUids(acc.id, uv)) known.add(u) // eigene Status-Mails
     let todo = uids.filter(u => !known.has(u))
     // Nur gelesene Mails einsortieren: ungelesene bleiben liegen, werden aber sofort auf Gefahr geprüft und markiert
     if (cfg.sorting.onlySeen && todo.length) {
@@ -142,7 +152,7 @@ async function processInbox (ctx, acc, client, cfg, map, stats, started, budget)
       // Mehrere Ollama-Server: neue Mails gleichzeitig bewerten lassen (je Server eine), danach der Reihe nach ablegen
       const pre = new Map()
       for (const m of batch) m.accKind = acc.kind
-      const fresh = batch.filter(m => !byMsgid.get(acc.id, m.msgid))
+      const fresh = batch.filter(m => !m.isStatus && !byMsgid.get(acc.id, m.msgid))
       const n = Math.min(usableServers(cfg), fresh.length)
       if (n > 1) {
         let k = 0
@@ -153,6 +163,7 @@ async function processInbox (ctx, acc, client, cfg, map, stats, started, budget)
       for (const m of batch) {
         if (Date.now() - started > MAX_RUN_MS) break
         left--
+        if (m.isStatus) { noteStatusMail(acc, m.msgid, m.uid, uv); continue }
         const rec = byMsgid.get(acc.id, m.msgid)
         if (rec) {
           if (rec.status === 'moved' && rec.folder && rec.folder !== 'INBOX' && rec.decision !== 'inbox') {
@@ -313,9 +324,17 @@ async function moveRecord (ctx, acc, client, r, map, stats) {
       if (placed) { upd(r.id, { status: 'moved', folder: placed.folder, uid: placed.uid, moved_at: now(), error: null }); stats.moved++; stats.invoices++; return }
       if (db.prepare('SELECT 1 FROM invoices WHERE mail_id = ?').get(r.id)) stats.invoices++
     }
+    const pl = acc.mode === 'live' ? paperlessTarget(r.decision, acc) : null
+    let src = null
+    if (pl) { try { src = await fetchSource(client, r.uid) } catch (e) { upd(r.id, { paperless: '✗ Mail nicht lesbar: ' + String(e.message).slice(0, 100) }) } }
     const newUid = await moveMessage(client, r.uid, dest)
     upd(r.id, { status: 'moved', folder: dest, uid: newUid, moved_at: now(), error: null })
     stats.moved++
+    if (pl && src) {
+      const res = await toPaperless(r, src, pl).catch(e => ({ note: '✗ ' + String(e.message || e).slice(0, 150) }))
+      upd(r.id, { paperless: res.note })
+      if (res.sent) stats.paperless = (stats.paperless || 0) + res.sent
+    }
   } catch (e) {
     if (/Ollama/.test(e.message)) throw e
     upd(r.id, { status: 'error', error: String(e.message || e).slice(0, 300) })
@@ -357,7 +376,11 @@ async function run (why) {
       if (Date.now() - started > MAX_RUN_MS) break
       const stats = { read: 0, planned: 0, moved: 0, kept: 0, corrections: 0, errors: 0, invoices: 0 }
       try {
-        const client = await ctx.client(acc)
+        let client = await ctx.client(acc)
+        if (acc.mode === 'live') {
+          await migrateFolders(acc, client, cfg, accountLabel(acc)).catch(e => log('error', `${accountLabel(acc)}: Ordner-Umzug fehlgeschlagen (wird beim nächsten Durchlauf fortgesetzt): ${e.message}`))
+          client = await ctx.client(acc) // hat der Server die Verbindung beim Aufräumen getrennt: neu verbinden
+        }
         const map = folderMap(client, cfg)
         let existing = new Set(await listFolders(client))
         if (acc.mode === 'live') {
@@ -365,9 +388,16 @@ async function run (why) {
           if (created.length) { log('info', `${accountLabel(acc)}: Ordner angelegt: ${created.join(', ')}`); existing = new Set(await listFolders(client)) }
         }
         await watchFolders(acc, client, map, existing, stats)
+        await scanSent(acc, client).catch(e => log('warn', `${accountLabel(acc)}: Gesendet-Ordner: ${e.message}`))
         const left = await processInbox(ctx, acc, client, cfg, map, stats, started, Math.max(5, budget))
         if (acc.mode === 'live') {
           try { await cleanupAccount(acc, client, cfg, map, existing, stats, accountLabel(acc)) } catch (e) { log('error', `${accountLabel(acc)}: Aufräumen fehlgeschlagen: ${e.message}`) }
+          try {
+            await refreshAnswered(acc, client)
+            await cleanupStatusMails(acc, client, cfg, map.status)
+            const sm = await createStatusMail(acc, client, cfg)
+            if (sm) stats.statusMails = (stats.statusMails || 0) + 1
+          } catch (e) { log('error', `${accountLabel(acc)}: Status-Mail: ${e.message}`) }
         }
         budget = Math.max(5, budget - stats.read)
         setAccStatus(acc.id, { lastOk: now(), lastError: null, left, last: stats })
@@ -385,7 +415,7 @@ async function run (why) {
       try { await processScans(ctx, total) } catch (e) { failed = 'Scanner: ' + e.message; log('error', failed) }
     }
     const msg = `Durchlauf (${why}): ${total.read} gelesen, ${total.moved} verschoben, ${total.planned} im Probelauf vorgemerkt, ${total.kept} bleiben im Posteingang, ${total.corrections} Korrekturen` +
-      (total.invoices ? `, ${total.invoices} Rechnungen` : '') + (total.suspicious ? `, ${total.suspicious} verdächtig` : '') + (total.marked ? `, ${total.marked} als gefährlich markiert` : '') + (total.waiting ? `, ${total.waiting} warten aufs Lesen` : '') + (total.spam ? `, ${total.spam} Spam` : '') + (total.scans ? `, ${total.scans} Scans` : '') + (total.deleted ? `, ${total.deleted} aufgeräumt` : '') + (total.errors ? `, ${total.errors} Fehler` : '') + (total.left > 0 ? `, ${total.left} warten noch` : '')
+      (total.invoices ? `, ${total.invoices} Rechnungen` : '') + (total.suspicious ? `, ${total.suspicious} verdächtig` : '') + (total.marked ? `, ${total.marked} als gefährlich markiert` : '') + (total.waiting ? `, ${total.waiting} warten aufs Lesen` : '') + (total.spam ? `, ${total.spam} Spam` : '') + (total.scans ? `, ${total.scans} Scans` : '') + (total.paperless ? `, ${total.paperless} an Paperless` : '') + (total.statusMails ? `, ${total.statusMails} Status-Mail(s)` : '') + (total.deleted ? `, ${total.deleted} aufgeräumt` : '') + (total.errors ? `, ${total.errors} Fehler` : '') + (total.left > 0 ? `, ${total.left} warten noch` : '')
     if (total.read || total.moved || total.corrections || total.errors || total.scans || total.deleted) log(total.errors ? 'warn' : 'info', msg)
     setStatus({ running: false, lastEnd: now(), lastOk: failed ? undefined : now(), lastError: failed || total.scanError || null, dnsWarning: total.dnsWarning || null, last: total, backlogLeft: total.left })
   } catch (e) {
@@ -411,7 +441,7 @@ export async function correct (id, target) {
   const acc = licensedFull() ? acc0 : { ...acc0, mode: 'probe' }
   recordCorrection(rec, target, 'ui')
   if (rec.decision === 'rechnungen' && target !== 'rechnungen') await dropForMail(rec.id)
-  const base = { decision: target, source: 'correction', reason: 'korrigiert', confidence: null, error: null }
+  const base = { decision: target, source: 'correction', reason: rec.decision === 'klaeren' ? 'von dir entschieden' : 'korrigiert', confidence: null, error: null, suggestion: null }
   if (rec.status === 'gone' || (rec.status === 'deleted' && !rec.folder)) { upd(id, base); return }
   const inInbox = !rec.folder || rec.folder === 'INBOX'
   // „ist harmlos“ bei einer nur markierten Mail: Markierung im Postfach wieder entfernen

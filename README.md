@@ -76,12 +76,21 @@ Kein Mailinhalt verlässt dein Netz. **Es wird nichts gelöscht** – nur versch
 ## Darstellung (ab 2.4)
 
 - Knopf oben rechts: **automatisch · hell · dunkel** (je Gerät gemerkt).
-- Einstellungen in Bereiche geteilt (Allgemein, Postfächer, Sortieren, Ordner, Rechnungen, Sicherheit, Mein Konto), Ordner als aufklappbare Zeilen.
+- Einstellungen in Bereiche geteilt (Allgemein, Postfächer, Sortieren, Ordner, Anfragen & Status, Paperless, Rechnungen, Sicherheit, Mein Konto), Ordner als aufklappbare Zeilen.
 
 ## Mehrere KI-Server (ab 2.8)
 
 Unter Verwaltung → System → Gemeinsame KI lassen sich bis zu drei weitere Ollama-Server eintragen (z. B. der eigene PC). Postwart verteilt die Mails
 gleichzeitig auf alle erreichbaren Server; ein ausgeschalteter Server wird ein paar Minuten übersprungen. Anleitung für Windows (OLLAMA_HOST, Firewall) steht auf der Seite.
+
+## Anfragen, Immobilien, Status-Mails, Paperless (ab 2.14)
+
+- **Ordner-Ort:** Einstellungen → Ordner → „Wo liegen die Ordner?“ – unter „Sortiert“, direkt unter dem Posteingang oder oberste Ebene. Beim Wechsel ziehen die Ordner samt Mails beim nächsten Durchlauf um (nur scharf geschaltete Postfächer).
+- **Anfragen:** Kontaktformulare (Absender unter Einstellungen → Anfragen & Status), Kunden und Leute, denen du schon geschrieben hast (Gesendet-Ordner), landen in „Anfragen“; Werbung und Kaltakquise in „Angebote an mich“. Im Zweifel gilt eine Mail als Anfrage. Seite **Anfragen** oben: alles, was noch offen ist (beantwortet erkennt Postwart am Gesendet-Ordner, sonst „erledigt“ klicken).
+- **Postwart fragt:** Unsichere Mails kommen nach „Zu klären“ und stehen unter Verwaltung → Postwart fragt. Ein Klick verschiebt die Mail und merkt sich den Absender. Die KI ist immer nur die lokale (Ollama).
+- **Immobilien:** Einstellungen → Ordner → Immobilien: Objekte mit Anschrift, Absendern (z. B. Hausverwaltung) und Stichwörtern/Nummern. Ordner `Immobilien/<Objekt>/<Unterordner>`.
+- **Status-Mails:** eine Übersicht je Durchlauf und Postfach im Posteingang (ungelesen, Fähnchen), nicht verschickt, sondern direkt abgelegt. Gelesen (und alle Anfragen darin erledigt) → „Alte Status-Mails“.
+- **Paperless:** nur Verwalter, nur aus dem Heimnetz: Einstellungen → Paperless. Unraid: Consume-Ordner beim Container als `/paperless` einbinden. Übergeben werden nur PDFs aus Immobilien-Unterordnern mit 📄-Haken – nie aus gewerblichen Postfächern, nie mit deiner Firma im Beleg, nie auffällige Mails oder PDFs mit Skripten. Jedes PDF wird neu geschrieben (nur die Seiten bleiben).
 
 ## Zwei-Faktor einrichten (Anleitung)
 
@@ -118,6 +127,7 @@ In Unraid: Docker → „Check for Updates“ → „apply update“. Daten blei
 
 ```
 npm ci
+npm test
 DATA_DIR=./data PORT=8199 npm start
 ```
 

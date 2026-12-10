@@ -51,6 +51,10 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - name: Syntax prüfen
         run: for f in src/*.js; do node --check "$f"; done
+      - name: Kerntests (Ordner-Pfade, Immobilien, Anfragen, Status-Mail, Paperless-Prüfung)
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
       # Das fertige Image (node:22-slim + Postwart, ohne npm) mit Trivy prüfen (per Digest gepinnt; die trivy-action wurde 2026 kompromittiert, darum keine Action):
       # hoch/kritisch nur Bericht, kritisch mit verfügbarer Korrektur = Abbruch.
       # Bis 2.13.0 wurde das nackte Basisimage geprüft – dessen mitgeliefertes npm (cross-spawn) ließ jeden Build scheitern, obwohl npm im Image gar nicht gebraucht wird.

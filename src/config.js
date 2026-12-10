@@ -6,19 +6,57 @@ import { featuresOf } from './auth.js'
 // docker (Unraid/NAS) oder windows (Setup mit Dienst)
 export const PLATFORM = process.env.APP_PLATFORM || (process.platform === 'win32' ? 'windows' : 'docker')
 
-// Kategorien = Unterordner von „Sortiert“. id bleibt fest (Regeln/Beispiele zeigen darauf), Name/Beschreibung änderbar.
+// Kategorien = Unterordner des Hauptordners (folderBase). id bleibt fest (Regeln/Beispiele zeigen darauf), Name/Beschreibung änderbar.
+// special: die KI wählt sie nie (Zu klären = unsicher, Alte Status-Mails = gelesene Status-Mails von Postwart)
+// system: nur die Sicherheitsprüfung füllt sie (security.js)
 export const DEFAULT_CATEGORIES = [
-  { id: 'kunden', name: 'Kunden', desc: 'Anfragen, Aufträge, Rückfragen, Freigaben und Reklamationen von Kunden (echte Personen oder Firmen, die bei uns bestellen oder bestellen wollen), auch Anfragen über das Kontaktformular der eigenen Webseite.', afterRead: true },
-  { id: 'lieferanten', name: 'Lieferanten', desc: 'Mails von Lieferanten und Dienstleistern: Angebote, Bestell- und Auftragsbestätigungen, Lieferinfos, Rückfragen zu unseren Bestellungen.' },
+  { id: 'kunden', name: 'Kunden', desc: 'Laufender Austausch mit Kunden, die schon bei uns bestellt haben oder gerade bestellen: Aufträge, Freigaben, Rückfragen zu Aufträgen, Druckdaten, Reklamationen.', afterRead: true },
+  { id: 'anfragen', name: 'Anfragen', desc: 'Neue Anfragen von echten Interessenten, die bei uns etwas kaufen oder machen lassen wollen: Preisanfragen, „was kostet …“, Mengen, Wunschtermin – auch über das Kontaktformular der eigenen Webseite.' },
+  { id: 'akquise', name: 'Angebote an mich', desc: 'Firmen, die UNS etwas verkaufen wollen (Kaltakquise): SEO, Google-Ranking, Backlinks, Webdesign, Werbung, Leads, Kredite, Software, „Kooperation“, „unverbindliches Angebot für Sie“, Agenturen, Produktionsangebote aus dem Ausland.' },
+  { id: 'lieferanten', name: 'Lieferanten', desc: 'Mails von Lieferanten und Dienstleistern, bei denen wir bestellen: Angebote auf unsere Anfrage, Bestell- und Auftragsbestätigungen, Lieferinfos, Rückfragen zu unseren Bestellungen.' },
   { id: 'rechnungen', name: 'Rechnungen und Zahlungen', desc: 'Rechnungen, Gutschriften, Mahnungen, Zahlungseingänge, Kontoauszüge, PayPal-/Bank-Zahlungsmeldungen, Abbuchungen und Abo-Rechnungen.' },
   { id: 'versand', name: 'Versand und Shop', desc: 'Sendungsverfolgung und Paketdienste (DHL, DPD, UPS, Sendcloud), Bestellbenachrichtigungen aus Shops und Marktplätzen (eBay, WooCommerce, Amazon) über Verkäufe.' },
+  { id: 'software', name: 'Software und Lizenzen', desc: 'Gekaufte Software, Lizenzschlüssel, Seriennummern, Kaufbestätigungen von Programmen und Apps, Download-Links, Abo-Verlängerungen von Software, Konto-Daten zu gekaufter Software.' },
+  { id: 'immobilien', name: 'Immobilien', desc: 'Alles zu eigenen Wohnungen und Häusern: Hausverwaltung, Hausgeld, Nebenkosten- und Heizkostenabrechnungen, Eigentümerversammlung, Mieter, Handwerker am Haus, Gebäude- und Wohnungsversicherungen, Grundsteuer, Strom/Gas/Wasser des Objekts.' },
   { id: 'system', name: 'System-Meldungen', desc: 'Automatische Meldungen von Software und Servern: NAS/Server, GitHub, Updates, Sicherungen, Anmelde- und Sicherheitshinweise, Konto-Bestätigungen, Passwort-Mails.' },
-  { id: 'newsletter', name: 'Newsletter und Werbung', desc: 'Newsletter, Werbung, Angebote und Rabattaktionen, Umfragen, Social-Media-Benachrichtigungen, Webinar-Einladungen.' },
-  { id: 'ausmisten', name: 'Ausmisten', desc: 'Offensichtlich unwichtige oder unerwünschte Mails: Spam, unseriöse Werbung, Kaltakquise, Gewinnspiele, Mails, die niemand braucht.' },
+  { id: 'newsletter', name: 'Newsletter und Werbung', desc: 'Newsletter und Werbung von Shops und Firmen, bei denen man Kunde ist: Rabattaktionen, Umfragen, Social-Media-Benachrichtigungen, Webinar-Einladungen.' },
+  { id: 'ausmisten', name: 'Ausmisten', desc: 'Offensichtlich unwichtige oder unerwünschte Mails: unseriöse Werbung, Gewinnspiele, Mails, die niemand braucht.' },
+  { id: 'klaeren', name: 'Zu klären', desc: 'Mails, bei denen Postwart unsicher ist. Sie stehen in der Status-Mail und unter „Fragen“ – deine Antwort lernt Postwart.', special: true },
+  { id: 'status', name: 'Alte Status-Mails', desc: 'Gelesene Status-Mails von Postwart (Übersicht der wichtigen Ereignisse).', special: true },
   // Sonderordner – die KI wählt sie nie selbst, nur die Sicherheitsprüfung (security.js)
   { id: 'spam', name: 'Spam', desc: 'Mails von Absendern auf Spam-Sperrlisten oder vom Mailserver als Spam markiert.', system: true },
   { id: 'verdacht', name: 'Achtung Verdacht', desc: 'Verdacht auf Phishing, Betrug oder gefährliche Anhänge. Nichts anklicken, nichts öffnen.', system: true }
 ]
+// Frühere Vorgabe-Beschreibungen: wer sie nie geändert hat, bekommt die neuen
+const OLD_DESC = {
+  kunden: 'Anfragen, Aufträge, Rückfragen, Freigaben und Reklamationen von Kunden (echte Personen oder Firmen, die bei uns bestellen oder bestellen wollen), auch Anfragen über das Kontaktformular der eigenen Webseite.',
+  lieferanten: 'Mails von Lieferanten und Dienstleistern: Angebote, Bestell- und Auftragsbestätigungen, Lieferinfos, Rückfragen zu unseren Bestellungen.',
+  newsletter: 'Newsletter, Werbung, Angebote und Rabattaktionen, Umfragen, Social-Media-Benachrichtigungen, Webinar-Einladungen.',
+  ausmisten: 'Offensichtlich unwichtige oder unerwünschte Mails: Spam, unseriöse Werbung, Kaltakquise, Gewinnspiele, Mails, die niemand braucht.'
+}
+
+// Immobilien: Objekte × Unterordner (Immobilien/<Objekt>/<Unterordner>). Unterordner sind für alle Objekte gleich.
+export const DEFAULT_RE_SUBS = [
+  { id: 'abrechnungen', name: 'Abrechnungen', desc: 'Hausgeld-, Nebenkosten-, Heizkosten- und Wasserabrechnungen, Wirtschaftsplan, Jahresabrechnung.', words: 'Abrechnung\nHausgeld\nNebenkosten\nHeizkosten\nWirtschaftsplan\nJahresabrechnung', paperless: true },
+  { id: 'rechnungen', name: 'Rechnungen', desc: 'Rechnungen von Handwerkern, Material, Dienstleistern für das Objekt.', words: 'Rechnung\nHandwerker\nReparatur', paperless: false },
+  { id: 'versicherungen', name: 'Versicherungen', desc: 'Gebäude-, Wohngebäude-, Hausrat-, Haftpflicht-Versicherung des Objekts: Policen, Beitragsrechnungen, Schadensmeldungen.', words: 'Versicherung\nPolice\nVersicherungsschein\nBeitragsrechnung\nSchaden', paperless: true },
+  { id: 'vertraege', name: 'Verträge', desc: 'Mietvertrag, Verwaltervertrag, Strom-, Gas-, Wasser-, Internetverträge, Wartungsverträge.', words: 'Vertrag\nMietvertrag\nVertragsbestätigung\nKündigung', paperless: true },
+  { id: 'steuern', name: 'Steuern und Ämter', desc: 'Grundsteuer, Bescheide, Finanzamt, Stadt/Gemeinde, Gebühren.', words: 'Grundsteuer\nBescheid\nFinanzamt\nGemeinde\nStadtverwaltung\nGebühren', paperless: true },
+  { id: 'schriftverkehr', name: 'Schriftverkehr', desc: 'Alles andere zum Objekt: Verwaltung, Mieter, Eigentümerversammlung, Handwerker-Termine.', words: 'Eigentümerversammlung\nEinladung\nProtokoll', paperless: false }
+]
+export const FOLDER_BASES = { root: 'unter dem Hauptordner', inbox: 'direkt unter dem Posteingang', top: 'oberste Ebene' }
+// Ereignisse, die in der Status-Mail stehen können
+export const EVENTS = {
+  auftrag: '🟢 Auftrag erteilt',
+  anfrage: '🔵 Angebotsanfrage',
+  kontaktformular: '🟣 Kontaktformular',
+  reklamation: '🟠 Reklamation',
+  klaeren: '❓ Bitte entscheiden',
+  paperless: '📄 An Paperless übergeben',
+  rechnung: '🧾 Neue Rechnung',
+  verdacht: '⚠ Verdacht'
+}
+export const INQUIRY_EVENTS = ['anfrage', 'kontaktformular', 'reklamation', 'auftrag'] // brauchen eine Antwort
 
 export const DEFAULT_CONFIG = {
   imap: { host: '', port: 993, secure: true, user: '', allowSelfSigned: false }, // nur noch für den Umzug von 1.0
@@ -62,7 +100,28 @@ export const DEFAULT_CONFIG = {
   business: { name: '', description: '' }, // Betrieb – nur als Hintergrund für die KI
   ollama: { url: PLATFORM === 'windows' ? 'http://localhost:11434' : '', model: 'qwen2.5:7b', timeoutSec: 120, numCtx: 4096, extra: [] }, // extra: weitere Ollama-Server [{url, model}]
   root: 'Sortiert',
+  folderBase: 'root',       // root = unter „Sortiert“, inbox = direkt unter dem Posteingang, top = oberste Ebene
   categories: DEFAULT_CATEGORIES,
+  realEstate: { objects: [], subs: DEFAULT_RE_SUBS }, // objects: [{ id, name, addresses, senders, words, business }]
+  inquiry: {
+    formSenders: '',        // Absender (Adresse/Domain) der eigenen Kontaktformulare
+    formWords: 'Kontaktformular\nNeue Nachricht über\nNeue Anfrage über\nWPForms\nContact Form 7\nFormular-Eintrag',
+    adWords: 'SEO\nBacklink\nRanking\nGoogle-Bewertungen\nLeads\nLeadgenerierung\nKooperation\nGastbeitrag\nWebdesign\nunverbindliches Angebot\nKaltakquise\nOutsourcing\nRelaunch Ihrer Webseite\nmehr Kunden\nUmsatz steigern'
+  },
+  status: {
+    enabled: true,          // Status-Mail in den Posteingang legen, wenn Wichtiges passiert
+    events: ['auftrag', 'anfrage', 'kontaktformular', 'reklamation', 'klaeren', 'paperless'],
+    moveWhen: 'answered',   // read = sobald gelesen, answered = wenn alle Anfragen darin beantwortet/erledigt sind
+    baseUrl: '',            // Adresse von Postwart für die Links in der Status-Mail (z. B. https://postwart.example.de)
+    maxAgeDays: 3           // ältere Mails (Altbestand) erzeugen keine Status-Mail
+  },
+  paperless: {
+    enabled: false,
+    dir: process.env.PAPERLESS_DIR || (PLATFORM === 'windows' ? '' : '/paperless'),
+    user: '',               // Windows: Benutzer für \\Server\Freigabe (Passwort verschlüsselt: paperlessPassword)
+    subdirs: true,          // <Objekt>/<Unterordner> als Unterordner (Paperless: CONSUMER_SUBDIRS_AS_TAGS)
+    rewrite: true           // PDF vor der Übergabe neu schreiben (aktive Inhalte fallen weg)
+  },
   paused: false,
   intervalMin: 5,           // wie oft nachsehen
   batchDay: 25,             // Mails je Durchlauf tagsüber
@@ -102,12 +161,51 @@ export function getConfig () {
   const savedCats = Array.isArray(c.categories) ? c.categories : []
   const fixed = DEFAULT_CATEGORIES.map(d => {
     const s = savedCats.find(x => x.id === d.id) || {}
-    return { id: d.id, name: cleanFolderName(s.name) || d.name, desc: String(s.desc || d.desc).slice(0, 600), off: d.system ? false : !!s.off, system: !!d.system, afterRead: d.system ? false : (typeof s.afterRead === 'boolean' ? s.afterRead : !!d.afterRead) }
+    const desc = s.desc && s.desc !== OLD_DESC[d.id] ? s.desc : d.desc
+    const noRead = d.system || d.special
+    return { id: d.id, name: cleanFolderName(s.name) || d.name, desc: String(desc).slice(0, 600), off: d.system ? false : !!s.off, system: !!d.system, special: !!d.special, afterRead: noRead ? false : (typeof s.afterRead === 'boolean' ? s.afterRead : !!d.afterRead) }
   })
   const custom = savedCats.filter(x => x && /^c_[a-z0-9]{4,16}$/.test(x.id) && cleanFolderName(x.name))
     .map(x => ({ id: x.id, name: cleanFolderName(x.name), desc: String(x.desc || '').slice(0, 600), off: !!x.off, custom: true, afterRead: !!x.afterRead }))
-  c.categories = [...fixed.filter(x => !x.system), ...custom, ...fixed.filter(x => x.system)]
+  if (!FOLDER_BASES[c.folderBase]) c.folderBase = 'root'
+  c.realEstate = normRealEstate(c.realEstate)
+  const plain = fixed.filter(x => !x.system && !x.special)
+  c.categories = [...plain, ...custom, ...fixed.filter(x => x.special), ...fixed.filter(x => x.system), ...realEstateCats(c, fixed.find(x => x.id === 'immobilien'))]
+  if (!['read', 'answered'].includes(c.status.moveWhen)) c.status.moveWhen = 'answered'
+  if (!Array.isArray(c.status.events)) c.status.events = DEFAULT_CONFIG.status.events
   return c
+}
+
+// ---- Immobilien: Objekte und Unterordner ----
+const reId = (v) => /^[a-z0-9]{2,16}$/.test(String(v || '')) ? String(v) : ''
+export function normRealEstate (re) {
+  const r = re || {}
+  const subs = (Array.isArray(r.subs) && r.subs.length ? r.subs : DEFAULT_RE_SUBS)
+    .filter(s => reId(s.id) && cleanFolderName(s.name)).slice(0, 15)
+    .map(s => ({ id: s.id, name: cleanFolderName(s.name), desc: String(s.desc || '').slice(0, 300), words: String(s.words || '').slice(0, 2000), paperless: !!s.paperless }))
+  const objects = (Array.isArray(r.objects) ? r.objects : [])
+    .filter(o => reId(o.id) && cleanFolderName(o.name)).slice(0, 10)
+    .map(o => ({ id: o.id, name: cleanFolderName(o.name), addresses: String(o.addresses || '').slice(0, 2000), senders: String(o.senders || '').slice(0, 2000), words: String(o.words || '').slice(0, 2000), business: !!o.business }))
+  return { objects, subs: subs.length ? subs : DEFAULT_RE_SUBS }
+}
+// Je Objekt × Unterordner eine (abgeleitete) Kategorie – Regeln, Beispiele, Korrekturen arbeiten damit wie mit jedem Ordner
+export const reCatId = (objId, subId) => `im_${objId}_${subId}`
+function realEstateCats (c, parent) {
+  if (!parent || parent.off) return []
+  const out = []
+  for (const o of c.realEstate.objects) {
+    for (const s of c.realEstate.subs) {
+      out.push({ id: reCatId(o.id, s.id), name: `${parent.name} › ${o.name} › ${s.name}`, path: [parent.name, o.name, s.name], desc: s.desc, virtual: true, obj: o.id, sub: s.id, paperless: s.paperless && !o.business, business: o.business })
+    }
+  }
+  return out
+}
+export const hasRealEstateObjects = (c = getConfig()) => c.realEstate.objects.length > 0 && !(categoryById('immobilien', c) || {}).off
+// Hauptordner als Pfad-Teile: [„Sortiert“], [„INBOX“] oder [] (oberste Ebene)
+export function baseParts (c, base = c.folderBase) {
+  if (base === 'inbox') return ['INBOX']
+  if (base === 'top') return []
+  return [c.root || 'Sortiert']
 }
 
 export function saveConfig (patch) {
@@ -125,6 +223,7 @@ export function saveConfig (patch) {
   if (!features.cleanup && !rest.cleanup) c.cleanup = saved.cleanup || DEFAULT_CONFIG.cleanup
   // Die Haupt-Datenbank ist zugleich die des ersten Kontos: Ollama-Einstellung dort nicht verlieren
   c.ollama = (sysGet('config', {}) || {}).ollama || DEFAULT_CONFIG.ollama
+  c.categories = (c.categories || []).filter(x => !x.virtual) // Immobilien-Unterordner werden immer neu abgeleitet
   kvSet('config', c)
   return getConfig()
 }
@@ -136,7 +235,11 @@ export function cleanFolderName (s) {
 
 export const activeCategories = (c = getConfig()) => c.categories.filter(x => !x.off)
 // Ordner, zwischen denen die KI wählt (ohne „Achtung Verdacht“)
-export const kiCategories = (c = getConfig()) => activeCategories(c).filter(x => !x.system)
+export const kiCategories = (c = getConfig()) => activeCategories(c).filter(x => !x.system && !x.special && !x.virtual)
+// Ordner, die man in der Oberfläche einstellen kann (ohne die abgeleiteten Immobilien-Unterordner)
+export const editableCategories = (c = getConfig()) => c.categories.filter(x => !x.virtual)
+// Ziele zum Korrigieren: alles außer dem Immobilien-Oberordner, wenn es Objekte gibt
+export const targetCategories = (c = getConfig()) => activeCategories(c).filter(x => !(x.id === 'immobilien' && c.realEstate.objects.length))
 export const companyList = (c = getConfig()) => String(c.invoices.companies || '').split(/\n|,/).map(x => x.trim()).filter(Boolean).slice(0, 20)
 export const categoryById = (id, c = getConfig()) => c.categories.find(x => x.id === id)
 export function targetLabel (id, c = getConfig()) {

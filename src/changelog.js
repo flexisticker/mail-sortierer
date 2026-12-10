@@ -1,5 +1,14 @@
 // Was ist neu? – neueste Version oben. Text sehen alle Nutzer (Seite /neu), darum verständlich und ohne interne Details.
 export const CHANGELOG = [
+  { v: '2.14.0', date: '10.12.2026', items: [
+    'Ordner-Ort wählbar: unter „Sortiert“, direkt unter dem Posteingang oder auf oberster Ebene (Einstellungen → Ordner). Beim Wechsel ziehen die Ordner samt Mails mit um.',
+    'Neue Ordner: Anfragen, Angebote an mich (Werbung, Kaltakquise), Software und Lizenzen, Immobilien, Zu klären, Alte Status-Mails.',
+    'Immobilien: eigene Objekte mit Unterordnern (Abrechnungen, Rechnungen, Versicherungen, Verträge, Steuern und Ämter, Schriftverkehr). Postwart erkennt das Objekt an Anschrift, Absender und Stichwörtern.',
+    'Echte Anfragen (Kontaktformular, Kunden, Leute, denen du schon geschrieben hast) werden von Werbung getrennt – im Zweifel gilt eine Mail als Anfrage. Neue Seite „Anfragen“ mit allem, was noch offen ist.',
+    '„Postwart fragt“: Ist sich Postwart unsicher, landet die Mail in „Zu klären“. Du entscheidest mit einem Klick, Postwart merkt es sich.',
+    'Status-Mails: Passiert etwas Wichtiges (Auftrag, Anfrage, Kontaktformular, Reklamation, Frage, Paperless), legt Postwart eine Übersicht in den Posteingang. Gelesen und erledigt wandert sie nach „Alte Status-Mails“.',
+    'Paperless: PDFs aus Immobilien-Mails (z. B. Versicherungen, Abrechnungen) werden geprüft, neu geschrieben und in den Paperless-Eingang gelegt. Nie Gewerbliches, nie PDFs mit Skripten.'
+  ] },
   { v: '2.13.1', date: '10.12.2026', items: [
     'Versionsnummer oben neben „Postwart“, Hinweis „Update verfügbar“ und diese Seite „Was ist neu“.',
     'Behoben: Seit 2.10 wurden keine neuen Versionen mehr ausgeliefert (die Sicherheitsprüfung des Grund-Images schlug wegen eines nicht benötigten Programmteils an). Dieser Teil ist jetzt entfernt – Updates kommen wieder an.'
