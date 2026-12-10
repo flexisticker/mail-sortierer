@@ -2,7 +2,7 @@
 // Verbindungen werden je Nutzer und Postfach kurz offen gehalten (schneller beim Blättern) und nacheinander benutzt.
 import { simpleParser } from 'mailparser'
 import sanitizeHtml from 'sanitize-html'
-import { connect, ensurePath } from './imap.js'
+import { connect, ensurePath, openClient } from './imap.js'
 import { currentUser, db, now } from './db.js'
 import { scanAttachment, phishCheck, brandList } from './security.js'
 import { getConfig } from './config.js'
@@ -21,7 +21,7 @@ async function getClient (acc) {
     const client = connect(acc)
     client.on('error', () => {})
     client.on('close', () => { if (pool.get(key) && pool.get(key).client === client) pool.delete(key) })
-    await client.connect()
+    await openClient(client, acc)
     e = { client, busy: Promise.resolve(), timer: null }
     pool.set(key, e)
   }

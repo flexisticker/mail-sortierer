@@ -21,10 +21,50 @@ export function connect (acc) {
   })
 }
 
+// Bekannte Anbieter: richtige IMAP-Daten für verständliche Fehlermeldungen
+const PROVIDERS = [
+  [/t-online\.de$|magenta/i, 'T-Online', 'secureimap.t-online.de', 993, 'Passwort: das eigene „E-Mail-Passwort“ aus dem Telekom-Kundencenter, nicht das Login-Passwort.'],
+  [/gmx\.(de|net|at|ch)$/i, 'GMX', 'imap.gmx.net', 993, 'IMAP muss im GMX-Postfach unter Einstellungen → POP3/IMAP freigeschaltet sein.'],
+  [/web\.de$/i, 'WEB.DE', 'imap.web.de', 993, 'IMAP muss im WEB.DE-Postfach unter Einstellungen → POP3/IMAP freigeschaltet sein.'],
+  [/gmail\.com$|googlemail\.com$/i, 'Gmail', 'imap.gmail.com', 993, 'Passwort: ein App-Passwort aus dem Google-Konto.'],
+  [/(outlook|hotmail|live)\.(com|de)$/i, 'Outlook.com', 'outlook.office365.com', 993, ''],
+  [/ionos|1und1|online\.de$/i, 'IONOS', 'imap.ionos.de', 993, ''],
+  [/strato/i, 'Strato', 'imap.strato.de', 993, '']
+]
+export function providerFor (acc) {
+  const dom = String((acc && acc.user) || '').toLowerCase().split('@')[1] || ''
+  const p = PROVIDERS.find(([re]) => re.test(dom) || re.test(String(acc && acc.host || '')))
+  return p ? { name: p[1], host: p[2], port: p[3], note: p[4] } : null
+}
+/** Verbindungsfehler in verständliches Deutsch mit Abhilfe (Server, Port, SSL) */
+export function connectHint (e, acc) {
+  const msg = String((e && (e.message || e.code)) || e || '')
+  const where = `${acc.host}:${Number(acc.port) || 993}${acc.secure ? ' mit SSL/TLS' : ' ohne SSL/TLS'}`
+  const p = providerFor(acc)
+  const right = p ? ` Richtig für ${p.name}: Server ${p.host}, Port ${p.port}, Haken „SSL/TLS“ an.${p.note ? ' ' + p.note : ''}` : ' Server, Port und SSL-Haken mit den Angaben deines Anbieters vergleichen (meist Port 993 mit SSL/TLS).'
+  if (e && e.authenticationFailed) return `Anmeldung abgelehnt: Benutzer oder Passwort falsch.${p && p.note ? ' ' + p.note : ''}`
+  if (/ENOTFOUND|EAI_AGAIN/i.test(msg)) return `Server „${acc.host}“ gibt es nicht (Tippfehler?).${right}`
+  if (/Failed to establish connection|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|greeting|timeout/i.test(msg)) {
+    const sslMismatch = (Number(acc.port) === 993 && !acc.secure) || (Number(acc.port) === 143 && acc.secure)
+    return `Keine Verbindung zu ${where} (Server antwortet nicht rechtzeitig).${sslMismatch ? ' Port und SSL-Haken passen nicht zusammen: Port 993 braucht SSL/TLS an, Port 143 aus.' : ''}${right}`
+  }
+  if (/certificate|self.signed|CERT_/i.test(msg)) return `Das Zertifikat von ${acc.host} passt nicht zum Servernamen.${right}`
+  return msg
+}
+/** Verbinden mit verständlicher Fehlermeldung */
+export async function openClient (client, acc) {
+  try { await client.connect() } catch (e) {
+    const err = new Error(connectHint(e, acc))
+    err.authenticationFailed = !!e.authenticationFailed
+    err.cause = e
+    throw err
+  }
+}
+
 export async function withClient (acc, fn) {
   const client = connect(acc)
   client.on('error', () => {}) // Fehler kommen über die awaits
-  await client.connect()
+  await openClient(client, acc)
   try { return await fn(client) } finally { await client.logout().catch(() => client.close()) }
 }
 

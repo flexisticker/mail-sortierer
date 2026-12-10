@@ -4,7 +4,7 @@ import { db, now, kvGet, kvSet, log, prune, withUser, currentUser } from './db.j
 import { activeUsers } from './auth.js'
 import { getConfig, activeCategories, categoryById, isNight, targetLabel } from './config.js'
 import { enabledAccounts, getAccount, accountLabel, migrateAccounts } from './accounts.js'
-import { connect, withClient, ensureFolders, categoryPath, pathString, readMessages, readIds, moveMessage, findByMsgId, listFolders } from './imap.js'
+import { connect, openClient, withClient, ensureFolders, categoryPath, pathString, readMessages, readIds, moveMessage, findByMsgId, listFolders } from './imap.js'
 import { classify } from './classify.js'
 import { usableServers } from './ollama.js'
 import { recordCorrection, addExample, learnSender, isTrusted, isKnown, trustSender } from './learn.js'
@@ -65,7 +65,7 @@ function makeCtx () {
       if (old) old.close()
       const c = connect(acc)
       c.on('error', () => {})
-      await c.connect()
+      await openClient(c, acc)
       clients.set(acc.id, c)
       return c
     },
@@ -406,7 +406,7 @@ async function run (why) {
       } catch (e) {
         const text = String((e && (e.responseText || e.message)) || e)
         setAccStatus(acc.id, { lastError: text.slice(0, 300), lastErrorAt: now() })
-        log('error', `${accountLabel(acc)}: ${e.authenticationFailed ? 'Anmeldung fehlgeschlagen (Benutzer/Passwort)' : text}`)
+        log('error', `${accountLabel(acc)}: ${text}`)
         if (/Ollama/.test(text)) { failed = text; break } // KI weg → später weiter
       }
       for (const k of Object.keys(stats)) if (typeof stats[k] === 'number') total[k] = (total[k] || 0) + stats[k]

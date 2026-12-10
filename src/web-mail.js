@@ -73,7 +73,7 @@ export function registerMail (app) {
       req.folders = list
       req.folder = folder
     } catch (e) {
-      return res.status(502).send(page({ title: 'Postfach', session: req.session, path: '/post', body: `<h1>${esc(accountLabel(acc))}</h1><div class="alert bad">Verbindung zum Postfach fehlgeschlagen: ${esc(e.authenticationFailed ? 'Benutzer oder Passwort falsch.' : errText(e))}</div><p><a href="/einstellungen#postfaecher">Postfach prüfen</a></p>` }))
+      return res.status(502).send(page({ title: 'Postfach', session: req.session, path: '/post', body: `<h1>${esc(accountLabel(acc))}</h1><div class="alert bad">Verbindung zum Postfach fehlgeschlagen: ${esc(errText(e))}</div><p><a href="/einstellungen#postfaecher">Postfach prüfen</a></p>` }))
     }
     next()
   }

@@ -1068,7 +1068,7 @@ export function createApp () {
       log('info', `${accountLabel(acc)}: Test ok, ${info.st.messages} Mails im Posteingang`)
       back(res, to, { msg: `${accountLabel(acc)}: Verbindung klappt – ${info.st.messages} Mails im Posteingang (${info.st.unseen} ungelesen), ${info.folders.length} Ordner. Es läuft im Probelauf, bis du es in der Übersicht scharf schaltest.` })
     } catch (e) {
-      back(res, to, { err: `${accountLabel(acc)}: Test fehlgeschlagen – ` + (e.authenticationFailed ? 'Benutzer oder Passwort falsch.' : errText(e)) })
+      back(res, to, { err: `${accountLabel(acc)}: Test fehlgeschlagen – ` + errText(e) })
     }
   })
   app.post('/postfaecher/:id/postausgang', async (req, res) => {

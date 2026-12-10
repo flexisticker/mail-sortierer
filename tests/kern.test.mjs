@@ -142,3 +142,15 @@ test('Rechnung ohne Datum wird nachträglich datiert und altes Jahr abgeschlosse
   assert.equal(r.amount, 236.81)
   assert.equal(await inv.fillMissingDates(), 0, 'nur einmal versuchen')
 })
+
+test('Verbindungsfehler verständlich (z. B. T-Online)', async () => {
+  const { connectHint } = await import('../src/imap.js')
+  const t = { user: 'michael@t-online.de', host: 'imap.t-online.de', port: 993, secure: 1 }
+  const m = connectHint(new Error('Failed to establish connection in required time'), t)
+  assert.match(m, /secureimap\.t-online\.de/)
+  assert.match(m, /Keine Verbindung zu imap\.t-online\.de:993/)
+  assert.match(connectHint(new Error('x'), { ...t, secure: 0, host: 'secureimap.t-online.de' }), /x/)
+  assert.match(connectHint(Object.assign(new Error('timeout'), {}), { ...t, secure: 0 }), /Port 993 braucht SSL\/TLS an/)
+  assert.match(connectHint(Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }), t), /gibt es nicht/)
+  assert.match(connectHint(Object.assign(new Error('auth'), { authenticationFailed: true }), t), /E-Mail-Passwort/)
+})

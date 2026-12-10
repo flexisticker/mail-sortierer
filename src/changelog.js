@@ -1,5 +1,8 @@
 // Was ist neu? – neueste Version oben. Text sehen alle Nutzer (Seite /neu), darum verständlich und ohne interne Details.
 export const CHANGELOG = [
+  { v: '2.15.2', date: '10.12.2026', items: [
+    'Verbindungsfehler zum Postfach werden jetzt verständlich erklärt (z. B. „Server antwortet nicht rechtzeitig“, „Server gibt es nicht“, „Passwort abgelehnt“) – mit den richtigen Server-Daten für T-Online, GMX, WEB.DE, Gmail, Outlook.com, IONOS und Strato. Auch beim „Speichern & testen“ steht jetzt der genaue Grund statt immer „Benutzer oder Passwort falsch“.'
+  ] },
   { v: '2.15.1', date: '10.12.2026', items: [
     'Rechnungen ohne erkanntes Datum: Postwart sucht das Rechnungsdatum jetzt zusätzlich selbst im PDF (z. B. hinter „Rechnungsdatum“) und fragt sonst die KI noch einmal. Schon vorhandene Rechnungen „ohne Datum“ werden beim nächsten Durchlauf nachträglich datiert – alte (z. B. von 2022) wandern dann nach „Jahr abgeschlossen“.'
   ] },
