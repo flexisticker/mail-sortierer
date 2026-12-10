@@ -1,5 +1,8 @@
 // Was ist neu? – neueste Version oben. Text sehen alle Nutzer (Seite /neu), darum verständlich und ohne interne Details.
 export const CHANGELOG = [
+  { v: '2.15.1', date: '10.12.2026', items: [
+    'Rechnungen ohne erkanntes Datum: Postwart sucht das Rechnungsdatum jetzt zusätzlich selbst im PDF (z. B. hinter „Rechnungsdatum“) und fragt sonst die KI noch einmal. Schon vorhandene Rechnungen „ohne Datum“ werden beim nächsten Durchlauf nachträglich datiert – alte (z. B. von 2022) wandern dann nach „Jahr abgeschlossen“.'
+  ] },
   { v: '2.15.0', date: '10.12.2026', items: [
     'Mail-Programm: Ordner mit Unterordnern (z. B. Immobilien › Objekt) lassen sich auf- und zuklappen. Das merkt sich jedes Gerät; zugeklappt zeigt die Zahl alle Ungelesenen darunter.',
     'Rechnungen → Absender zuordnen: Klick auf den Absender zeigt alle seine Rechnungen – auch „Ohne Beleg“ und „Jahr abgeschlossen“, die vorher in keinem Reiter auftauchten. „Neueste“ ist das Datum der letzten Rechnung.',

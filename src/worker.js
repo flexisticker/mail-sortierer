@@ -10,7 +10,7 @@ import { usableServers } from './ollama.js'
 import { recordCorrection, addExample, learnSender, isTrusted, isKnown, trustSender } from './learn.js'
 import { phishCheck, brandList, blocklistCheck, senderIp, pdfRisk } from './security.js'
 import { waitsForRead } from './readfirst.js'
-import { handleMailInvoice, processScans, collecting, dropForMail, applyNoDoc, applyOrders, applyAutoPrivate } from './invoice.js'
+import { handleMailInvoice, processScans, collecting, dropForMail, applyNoDoc, applyOrders, applyAutoPrivate, fillMissingDates } from './invoice.js'
 import { licensedFull } from './license.js'
 import { cleanupAccount } from './cleanup.js'
 import { migrateFolders } from './folders.js'
@@ -369,6 +369,7 @@ async function run (why) {
     if (collecting(cfg)) {
       await applyOrders().catch(e => log('warn', 'Auftragsbestätigungen: ' + e.message))
       await applyNoDoc().catch(e => log('warn', 'Rechnungen ohne Beleg: ' + e.message))
+      await fillMissingDates().catch(e => log('warn', 'Rechnungsdatum nachtragen: ' + e.message))
       await applyAutoPrivate().catch(e => log('warn', 'Private Rechnungen: ' + e.message))
     }
     let budget = isNight(cfg) ? Number(cfg.batchNight) || 300 : Number(cfg.batchDay) || 25

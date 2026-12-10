@@ -319,4 +319,9 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
   `/rechnungen?absender=<domain|adresse>` (Regex-geprüft, LIKE mit ESCAPE) → Bereich „alle“, alle Zustände. Anlass: Michael fand Freepik-Rechnungen nicht – sie waren „Ohne Beleg“/„Jahr abgeschlossen“,
   die Reiter zeigen nur offene, `unclearSenders` zählte sie aber als „zu prüfen“ (jetzt „nicht zugeordnet“ mit Aufschlüsselung `checkSt`). Je Rechnung Link „Mail öffnen“ (folder+uid).
   Getestet (GreenMail + Playwright): Auf-/Zuklappen + Neuladen, Klick auf Namen öffnet Ordner, Freepik-Testdaten → 3 Zeilen inkl. „Ohne Beleg“, Mail-Links.
+- **2.15.1 (10.12.2026): Rechnungsdatum-Rückfall.** Anlass: Anwaltsrechnung von 2022 „ohne Datum“ stand als November 2026 offen (Monat fiel auf das Mail-Datum zurück).
+  `invoice.js` `findInvoiceDate(text, maxDate)` (TT.MM.JJJJ/JJ, JJJJ-MM-TT, „3. März 2022“; bevorzugt hinter Rechnungsdatum/Belegdatum, dann Datum/vom ohne Liefer-/Fällig-; ungültige und Zukunft > +31 Tage verworfen),
+  greift in `analyze`, wenn die KI kein Datum liefert. `fillMissingDates()` im Durchlauf (vor Auto-Privat): Rechnungen ohne Datum mit PDF → Text-Suche, sonst `kiExtract` erneut → `editInvoice(…, { learn: false })`
+  (verschiebt Monat, schließt alte Jahre ab); je Rechnung nur ein Versuch (kv `invDateTried`), höchstens 30 je Lauf. Scans ohne Text bleiben ohne Datum → von Hand unter „Angaben ändern“.
+  Tests: `findInvoiceDate`-Fälle + Nachdatieren mit echtem PDF → `archived`.
 

@@ -316,6 +316,34 @@ export const filePath = (rel) => {
   return p.startsWith(belegeDir() + path.sep) ? p : null
 }
 
+// Rechnungsdatum selbst im Text suchen, wenn die KI keins geliefert hat: bevorzugt hinter „Rechnungsdatum“, „Datum“, „vom“, „Date“
+const DATE_MONTHS = { januar: 1, jan: 1, februar: 2, feb: 2, märz: 3, maerz: 3, mär: 3, mar: 3, march: 3, april: 4, apr: 4, mai: 5, may: 5, juni: 6, jun: 6, june: 6, juli: 7, jul: 7, july: 7, august: 8, aug: 8, september: 9, sep: 9, sept: 9, oktober: 10, okt: 10, oct: 10, october: 10, november: 11, nov: 11, dezember: 12, dez: 12, dec: 12, december: 12, january: 1, february: 2 }
+export function findInvoiceDate (text, maxDate = new Date()) {
+  const t = String(text || '').slice(0, 20000)
+  const max = new Date(maxDate).getTime() + 31 * 864e5
+  const ok = (y, m, d) => {
+    if (y < 100) y += 2000
+    const dt = new Date(Date.UTC(y, m - 1, d))
+    if (y < 2000 || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d || dt.getTime() > max) return ''
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  }
+  const RE = /\b(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4}|\d{2})\b|\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})\.?\s+([A-Za-zäÄ]{3,9})\.?\s+(\d{4})\b/g
+  const found = []
+  for (const m of t.matchAll(RE)) {
+    let v = ''
+    if (m[1]) v = ok(Number(m[3]), Number(m[2]), Number(m[1]))
+    else if (m[4]) v = ok(Number(m[4]), Number(m[5]), Number(m[6]))
+    else { const mo = DATE_MONTHS[m[8].toLowerCase()]; if (mo) v = ok(Number(m[9]), mo, Number(m[7])) }
+    if (v) found.push({ v, at: m.index })
+  }
+  if (!found.length) return ''
+  const before = (f) => t.slice(Math.max(0, f.at - 40), f.at)
+  const strong = /(rechnungs-?\s?datum|belegdatum|invoice date|rechnung vom)\s*:?\s*$/i
+  const weak = /(?<!liefer|leistungs|fällig|faellig|zahlungs|bestell)(datum|date|vom)\s*:?\s*$/i
+  const hit = found.find(f => strong.test(before(f))) || found.find(f => weak.test(before(f)))
+  return (hit || found[0]).v
+}
+
 const ymOf = (date, fallback) => {
   const d = /^\d{4}-\d{2}/.test(String(date || '')) ? String(date) : (fallback ? new Date(fallback).toISOString() : new Date().toISOString())
   return d.slice(0, 7)
@@ -406,6 +434,7 @@ export async function analyze (cfg, { source, pdf, pdfName, from, subject, mailD
     pdf: pdfBuf, fileName, xml: xml && e ? xml : ''
   }
   info.order = !e && isOrderConfirmation({ subject, fileName, text: text2, ki: k && k.order })
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(info.date || '')) info.date = findInvoiceDate(text2 || bodyText, mailDate || new Date()) || ''
   info.ym = ymOf(info.date, mailDate)
   info.snippet = String(text2 || bodyText || '').replace(/\s+/g, ' ').trim().slice(0, 800)
   // Firma: zuerst wörtlich im Beleg/der Mail suchen, dann Gelerntes zum Absender, sonst Einschätzung der KI
@@ -817,7 +846,7 @@ export function release (ids) {
 }
 
 // Angaben von Hand korrigieren; anderer Monat → Ablage-Mail wandert mit
-export async function editInvoice (id, f) {
+export async function editInvoice (id, f, { learn = true } = {}) {
   const inv = getInvoice(id)
   if (!inv) throw new Error('Rechnung nicht gefunden')
   const date = /^\d{4}-\d{2}-\d{2}$/.test(f.inv_date) ? f.inv_date : ''
@@ -839,7 +868,7 @@ export async function editInvoice (id, f) {
   upd(inv.id, { ...next, ...loc })
   // Geänderte Angaben = Lernbeispiel (Lieferantenname, Firma, Inhalt … beim nächsten Mal so)
   const changed = ['supplier', 'number', 'inv_date', 'amount', 'content', 'brand'].some(k => next[k] !== undefined && String(next[k] ?? '') !== String(inv[k] ?? ''))
-  if (changed) {
+  if (changed && learn) {
     const cur = getInvoice(inv.id)
     invLearn(cur, cur.brand ? 'business' : cur.status === 'private' ? 'private' : 'edit')
     if (cur.brand && ['open', 'error'].includes(cur.status)) upd(cur.id, { suggestion: 'business' })
@@ -895,6 +924,35 @@ export async function applyOrders () {
 }
 
 // Offene Rechnungen ohne Beleg brauchen keine Prüfung → Status „Ohne Beleg“, Fähnchen weg (läuft vor jedem Durchlauf)
+// Rechnungen „ohne Datum“ nachträglich datieren: Text des gespeicherten PDFs durchsuchen, sonst die KI noch einmal fragen.
+// Danach wandert die Rechnung in den richtigen Monat (ältere Jahre → „Jahr abgeschlossen“). Jede Rechnung wird nur einmal versucht.
+export async function fillMissingDates (limit = 30) {
+  const cfg = getConfig()
+  const tried = new Set(kvGet('invDateTried', []) || [])
+  const rows = db.prepare("SELECT * FROM invoices WHERE (inv_date IS NULL OR inv_date = '') AND status IN ('open', 'error', 'archived', 'private', 'nodoc') AND file IS NOT NULL AND file <> '' ORDER BY id").all()
+    .filter(r => !tried.has(r.id)).slice(0, limit)
+  let n = 0
+  for (const r of rows) {
+    tried.add(r.id)
+    try {
+      const p = filePath(r.file)
+      if (!p || !fs.existsSync(p) || !/\.pdf$/i.test(p)) continue
+      const text = await pdfText(fs.readFileSync(p))
+      let date = findInvoiceDate(text, r.created_at)
+      if (!date && text.trim()) {
+        const k = await kiExtract(cfg, { from: r.from_addr, subject: r.subject, text: `[PDF] ${text}`, fileName: r.file_name, examples: [] }).catch(() => null)
+        if (k && /^\d{4}-\d{2}-\d{2}$/.test(k.date || '')) date = k.date
+      }
+      if (!date) continue
+      await editInvoice(r.id, { supplier: r.supplier, number: r.number, inv_date: date, content: r.content, amount: r.amount == null ? '' : String(r.amount).replace('.', ',') }, { learn: false })
+      n++
+    } catch (e) { log('warn', `Rechnungsdatum nachtragen (#${r.id}): ${e.message}`) }
+  }
+  kvSet('invDateTried', [...tried].slice(-5000))
+  if (n) log('info', `${n} Rechnung(en) ohne Datum nachträglich datiert`)
+  return n
+}
+
 export async function applyNoDoc () {
   const rows = db.prepare("SELECT * FROM invoices WHERE status IN ('open', 'error') AND COALESCE(file, '') = '' AND COALESCE(xml_file, '') = ''").all()
   if (!rows.length) return 0
