@@ -168,3 +168,52 @@ document.addEventListener('click', async (e) => {
   if (!h || !pc) return
   if (!window.matchMedia('(max-width: 1000px), (pointer: coarse)').matches) { h.removeAttribute('open'); pc.setAttribute('open', '') }
 })()
+// Mail-Programm am PC: Spalten (Ordner | Liste) mit der Maus breiter/schmaler ziehen, je Gerät merken, Doppelklick = Standard
+;(function () {
+  const lay = document.querySelector('.mail-layout')
+  if (!lay || !window.matchMedia('(min-width: 1001px) and (pointer: fine)').matches) return
+  const cols = [['side', '.mail-side', 140, 480], ['list', '.mail-list', 240, 900]]
+  let st = {}
+  try { st = JSON.parse(localStorage.getItem('pw_cols') || '{}') || {} } catch { st = {} }
+  const apply = () => cols.forEach(([k]) => {
+    if (st[k]) lay.style.setProperty('--w-' + k, st[k] + 'px'); else lay.style.removeProperty('--w-' + k)
+  })
+  const grips = cols.map(([k, sel, min, max]) => {
+    const col = lay.querySelector(sel)
+    if (!col) return null
+    const g = document.createElement('div')
+    g.className = 'col-grip'
+    g.title = 'Ziehen: Spalte breiter/schmaler · Doppelklick: Standardbreite'
+    lay.appendChild(g)
+    g.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      g.setPointerCapture(e.pointerId)
+      const x0 = e.clientX, w0 = col.getBoundingClientRect().width
+      const room = lay.getBoundingClientRect().width - 360 // für die Mail-Ansicht bleibt Platz
+      g.classList.add('drag'); lay.classList.add('resizing')
+      const move = (ev) => {
+        const other = cols.filter(c => c[0] !== k).reduce((s, c) => s + (lay.querySelector(c[1])?.getBoundingClientRect().width || 0), 0)
+        st[k] = Math.round(Math.max(min, Math.min(max, room - other, w0 + ev.clientX - x0)))
+        apply(); place()
+      }
+      const up = () => {
+        g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up)
+        g.classList.remove('drag'); lay.classList.remove('resizing')
+        try { localStorage.setItem('pw_cols', JSON.stringify(st)) } catch { /* privat */ }
+      }
+      g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up)
+    })
+    g.addEventListener('dblclick', () => {
+      delete st[k]; apply(); place()
+      try { localStorage.setItem('pw_cols', JSON.stringify(st)) } catch { /* privat */ }
+    })
+    return [g, col]
+  }).filter(Boolean)
+  const place = () => {
+    const left = lay.getBoundingClientRect().left
+    grips.forEach(([g, col]) => { g.style.left = (col.getBoundingClientRect().right - left) + 'px' })
+  }
+  apply(); place()
+  window.addEventListener('resize', place)
+})()

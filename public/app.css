@@ -174,7 +174,7 @@ fieldset .check { margin: 4px 0; }
 /* ---- Mail-Programm: Ordner | Liste | Mail ---- */
 .main.full { max-width: none; padding: 0; }
 .main.full > .alert { margin: 8px 12px; }
-.mail-layout { display: grid; grid-template-columns: 230px minmax(300px, 400px) 1fr; height: calc(100vh - 53px); height: calc(100dvh - 53px); }
+.mail-layout { position: relative; display: grid; grid-template-columns: var(--w-side, 270px) var(--w-list, minmax(300px, 400px)) 1fr; height: calc(100vh - 53px); height: calc(100dvh - 53px); }
 .mail-layout > * { min-width: 0; min-height: 0; overflow: auto; }
 .mail-side { padding: 12px 10px; border-right: 1px solid var(--line); background: var(--card); }
 .mail-list { border-right: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; }
@@ -238,10 +238,17 @@ iframe.mbody { width: 100%; height: calc(100vh - 330px); min-height: 380px; bord
 .alert.warn { border-color: var(--warn); color: var(--warn); }
 .alert ul { margin: 6px 0 6px 18px; padding: 0; }
 .only-narrow { display: none !important; }
-@media (max-width: 1250px) { .mail-layout { grid-template-columns: 200px minmax(280px, 340px) 1fr; } }
+@media (max-width: 1250px) { .mail-layout { grid-template-columns: var(--w-side, 230px) var(--w-list, minmax(280px, 340px)) 1fr; } }
+/* Spaltenbreite am PC mit der Maus ziehen (Doppelklick = Standard) */
+.mail-layout > .col-grip { position: absolute; top: 0; bottom: 0; width: 9px; margin-left: -5px; cursor: col-resize; z-index: 5; overflow: visible; touch-action: none; }
+.col-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background .15s; }
+.col-grip:hover::after, .col-grip.drag::after { background: var(--accent); width: 3px; left: 3px; }
+.mail-layout.resizing, .mail-layout.resizing * { cursor: col-resize; user-select: none; }
+.mail-layout.resizing iframe { pointer-events: none; }
 /* Tablet hochkant und Handy: nacheinander – Ordner (zum Aufklappen), Liste, Mail */
 @media (max-width: 1000px) {
   .mail-layout { display: block; height: auto; }
+  .mail-layout > .col-grip { display: none; }
   .mail-layout > * { overflow: visible; }
   .mail-side { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }
   .mail-side > .btn.block { display: none; }

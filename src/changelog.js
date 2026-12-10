@@ -1,5 +1,9 @@
 // Was ist neu? – neueste Version oben. Text sehen alle Nutzer (Seite /neu), darum verständlich und ohne interne Details.
 export const CHANGELOG = [
+  { v: '2.16.0', date: '10.12.2026', items: [
+    'Mail-Programm am PC: Die Spalten „Ordner“ und „Mail-Liste“ lassen sich mit der Maus breiter oder schmaler ziehen (an der Trennlinie anfassen). Jedes Gerät merkt sich die Breite; Doppelklick auf die Trennlinie stellt die Standardbreite wieder her.',
+    'Die Ordner-Spalte ist von Haus aus etwas breiter, damit lange Ordnernamen besser hineinpassen.'
+  ] },
   { v: '2.15.2', date: '10.12.2026', items: [
     'Verbindungsfehler zum Postfach werden jetzt verständlich erklärt (z. B. „Server antwortet nicht rechtzeitig“, „Server gibt es nicht“, „Passwort abgelehnt“) – mit den richtigen Server-Daten für T-Online, GMX, WEB.DE, Gmail, Outlook.com, IONOS und Strato. Auch beim „Speichern & testen“ steht jetzt der genaue Grund statt immer „Benutzer oder Passwort falsch“.'
   ] },
