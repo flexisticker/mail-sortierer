@@ -51,15 +51,17 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - name: Syntax prüfen
         run: for f in src/*.js; do node --check "$f"; done
-      # Basisimage node:22-slim mit Trivy (per Digest gepinnt; die trivy-action wurde 2026 kompromittiert, darum keine Action):
-      # hoch/kritisch nur Bericht, kritisch mit verfügbarer Korrektur = Abbruch
-      - name: Basisimage node:22-slim scannen (Trivy)
+      # Das fertige Image (node:22-slim + Postwart, ohne npm) mit Trivy prüfen (per Digest gepinnt; die trivy-action wurde 2026 kompromittiert, darum keine Action):
+      # hoch/kritisch nur Bericht, kritisch mit verfügbarer Korrektur = Abbruch.
+      # Bis 2.13.0 wurde das nackte Basisimage geprüft – dessen mitgeliefertes npm (cross-spawn) ließ jeden Build scheitern, obwohl npm im Image gar nicht gebraucht wird.
+      - name: Fertiges Image scannen (Trivy)
         env:
           TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
         run: |
           docker pull -q node:22-slim
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 0 node:22-slim
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --quiet --scanners vuln --ignore-unfixed --severity CRITICAL --exit-code 1 node:22-slim
+          docker build -q -t postwart-scan .
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --exit-code 0 postwart-scan
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --quiet --scanners vuln --ignore-unfixed --severity CRITICAL --exit-code 1 postwart-scan
 
   build:
     needs: [secrets, security]

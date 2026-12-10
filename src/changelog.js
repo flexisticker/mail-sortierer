@@ -1,0 +1,22 @@
+// Was ist neu? – neueste Version oben. Text sehen alle Nutzer (Seite /neu), darum verständlich und ohne interne Details.
+export const CHANGELOG = [
+  { v: '2.13.1', date: '10.12.2026', items: [
+    'Versionsnummer oben neben „Postwart“, Hinweis „Update verfügbar“ und diese Seite „Was ist neu“.',
+    'Behoben: Seit 2.10 wurden keine neuen Versionen mehr ausgeliefert (die Sicherheitsprüfung des Grund-Images schlug wegen eines nicht benötigten Programmteils an). Dieser Teil ist jetzt entfernt – Updates kommen wieder an.'
+  ] },
+  { v: '2.13.0', date: '08.12.2026', items: ['Rechnungen: Liste „Absender zuordnen“ – Rechnungsabsender, die Postwart nicht sicher als privat oder geschäftlich erkennt, ordnest du dort einmal von Hand zu.'] },
+  { v: '2.12.0', date: '08.12.2026', items: ['Art des Postfachs (privat, gemischt, gewerblich) unter Einstellungen → Postfächer – hilft bei Rechnungen und beim Sortieren.', 'Eigene Merkmale für Rechnungen: Stichwörter und Absender für geschäftlich bzw. privat.'] },
+  { v: '2.11.0', date: '08.12.2026', items: ['Erst nach dem Lesen einsortieren (z. B. Kundenanfragen), je Ordner oder je Absender antrainierbar. Kontaktformular-Mails werden besser erkannt.'] },
+  { v: '2.10.0', date: '08.12.2026', items: ['Rechnungen getrennt nach geschäftlich und privat, private nach Monat abgelegt, „Doch geschäftlich“ zum Korrigieren.'] },
+  { v: '2.9.1', date: '30.11.2026', items: ['Sicherheitsprüfung: Weiterleitungen und Lexware-Adresse abgesichert.'] },
+  { v: '2.9.0', date: '21.11.2026', items: ['Zwei-Faktor: höchstens 10 falsche Codes, dann 24 Stunden Sperre.'] },
+  { v: '2.8.0', date: '19.11.2026', items: ['Mehrere KI-Server (z. B. zusätzlich der eigene PC) – Mails werden auf alle verteilt.'] },
+  { v: '2.7.0', date: '18.11.2026', items: ['Nach „ist harmlos“: Rückfrage, ob weitere Mails desselben Absenders auch harmlos sind.'] },
+  { v: '2.6.0', date: '18.11.2026', items: ['„Ist harmlos“ ordnet die Mail sofort richtig ein.'] },
+  { v: '2.5.0', date: '18.11.2026', items: ['Anleitung für die Zwei-Faktor-Anmeldung am Handy.'] },
+  { v: '2.4.0', date: '18.11.2026', items: ['Hell/Dunkel-Umschalter, übersichtlichere Einstellungen.'] },
+  { v: '2.3.0', date: '18.11.2026', items: ['Handy und Tablet zeigen nur die letzten 14 Tage (einstellbar).'] },
+  { v: '2.2.0', date: '18.11.2026', items: ['Mail-Programm im Browser als Startseite.'] },
+  { v: '2.1.0', date: '18.11.2026', items: ['Neuer Name: Postwart. Passwörter mit getrenntem Schlüssel verschlüsselt.'] },
+  { v: '2.0.0', date: '18.11.2026', items: ['Mehrere Nutzer, Zwei-Faktor-Pflicht, Webmail, Zugriff von außen, Angriffsschutz.'] }
+]

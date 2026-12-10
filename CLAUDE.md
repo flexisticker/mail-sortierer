@@ -51,6 +51,7 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
   Von außen über NPM (HTTPS dort), `trust proxy` = loopback + uniquelocal, Angriffsschutz `shield-core.js` (Kopie aus Vedly).
 - Zweige wie bei Vedly: Entwicklung `claude/…`, **`main` = Produktivstand (`:latest`)** – jede Auslieferung auch nach `main` pushen.
   Paket auf ghcr.io ist **öffentlich** (Unraid hat für neue Pakete keine gültige Anmeldung).
+- **Version** = `package.json` (`npm version x.y.z --no-git-tag-version`), dazu oben in `src/changelog.js` eintragen (Seite „Was ist neu“ `/neu`, Text sehen alle Nutzer → verständlich). Versionsnummer + „Update verfügbar“ stehen oben im Kopf (`html.js`).
 - Docker: `ghcr.io/flexisticker/mail-sortierer`, Action `.github/workflows/docker.yml` (gitleaks + npm audit vor dem Build). Unraid-Vorlage `unraid/`, Host-Port 8110.
 
 ## Testen
@@ -295,3 +296,6 @@ Schlüssel bleiben auf dem Server; der Browser bekommt höchstens `hasKey`/„ge
   Abschnitt „gemischt“ mit „zurücknehmen“, Route `POST /rechnungen/absender {key, wert}` (needFeature invoices, CSRF wie alle Formulare; bei privat + autoPrivate → runOnce).
   Scans haben keinen Absender und stehen nicht in der Liste. Getestet (GreenMail + Mocks + Playwright 1280/iPhone 13): irgendwer.de (zu prüfen) → Privat → Liste + Vorschlag privat,
   amazon.de (gemischt) → Gemischt → aus der Liste, zurücknehmen → wieder drin, kein Überlauf. **Nicht getestet:** echte Rechnungsbestände.
+- **2.13.1 (10.12.2026): Auslieferung repariert + Versionierung.** Seit 2.10.0 (08.12.) scheiterte jeder Build im Job `security`: Trivy fand im nackten Basisimage `node:22-slim` eine
+  kritische Lücke im mitgelieferten npm (cross-spawn) → Michael hatte noch 2.9.1 (keine „Art des Postfachs“). Jetzt wie bei Vedly: npm/corepack im Dockerfile entfernt, Trivy prüft das **fertige** Image
+  (`docker build -t postwart-scan .`). Neu: Version im Kopf (Link `/neu`, rot „Update verfügbar“ aus `updateCheck`), Seite „Was ist neu“, `src/changelog.js` (VERSION fällt ohne `APP_VERSION` darauf zurück).

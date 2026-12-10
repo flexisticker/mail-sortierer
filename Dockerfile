@@ -11,7 +11,9 @@ ENV NODE_ENV=production \
     TZ=Europe/Berlin \
     APP_VERSION=$APP_VERSION
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+# npm/corepack braucht der laufende Server nicht – entfernen (weniger Angriffsfläche, wie bei Vedly)
+RUN npm ci --omit=dev --no-audit --no-fund \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /root/.npm
 COPY src ./src
 COPY public ./public
 EXPOSE 8080

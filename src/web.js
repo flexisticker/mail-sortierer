@@ -15,7 +15,9 @@ import { registerMail } from './web-mail.js'
 import { registerCompose } from './web-compose.js'
 import { PLATFORM, getConfig, saveConfig, companyList, activeCategories, targetLabel, cleanFolderName, DEFAULT_CONFIG } from './config.js'
 import { setSecret, hasSecret } from './secrets.js'
-import { page, esc, csrf, fmtDate, options, STATUS_LABEL, SOURCE_LABEL, manageHome } from './html.js'
+import { page, esc, csrf, fmtDate, options, STATUS_LABEL, SOURCE_LABEL, manageHome, VERSION, updateAvailable } from './html.js'
+import { updateState } from './updates.js'
+import { CHANGELOG } from './changelog.js'
 import { reassessRecord, reassessRecords, suspectsFrom, runOnce, isRunning, getStatus, setStatus, getAccStatus, correct, confirm, undo, requeueKept } from './worker.js'
 import { licenseState, activate, checkin, release } from './license.js'
 import { listAccounts, getAccount, saveAccount, deleteAccount, setAccountMode, accountLabel, accountHasPassword, smtpOf, saveSmtp, ACCOUNT_KINDS, accountKind } from './accounts.js'
@@ -162,6 +164,19 @@ export function createApp () {
     const s = req.session
     if (s.features.webmail) return res.redirect('/post')
     res.redirect(manageHome(s))
+  })
+
+  // --- Was ist neu? (Version, Update, Änderungen) ---
+  app.get('/neu', (req, res) => {
+    const up = updateAvailable()
+    const u = updateState() || {}
+    const body = `<h1>Was ist neu?</h1>
+      <section class="card"><p>Installiert: <b>Postwart ${esc(VERSION)}</b>${u.latest ? ` · neueste Version: <b>${esc(u.latest)}</b>` : ''}${u.at ? ` <span class="muted small">(geprüft ${esc(fmtDate(u.at))})</span>` : ''}</p>
+      ${up ? `<div class="alert bad">Version ${esc(up)} ist verfügbar. Unraid: Docker → „Check for Updates“ → „apply update“ (Daten bleiben erhalten). Windows: neues Setup über die Vedly-Zentrale.</div>` : u.latest ? '<p class="muted">Du hast die neueste Version.</p>' : u.error ? `<p class="muted">Die Update-Prüfung hat ghcr.io nicht erreicht (${esc(String(u.error).slice(0, 120))}) – sie versucht es in ein paar Stunden wieder.</p>` : '<p class="muted">Die Update-Prüfung lief noch nicht (sie läuft eine Minute nach dem Start und dann regelmäßig).</p>'}
+      </section>
+      <div class="changelog">${CHANGELOG.map(c => `<section class="card"><h2>${esc(c.v)} <span class="muted small">${esc(c.date)}</span>${c.v === VERSION ? ' <span class="pill good">installiert</span>' : ''}</h2>
+        <ul>${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></section>`).join('')}</div>`
+    res.send(page({ title: 'Was ist neu?', body, session: req.session, path: '/neu' }))
   })
 
   // --- Übersicht ---

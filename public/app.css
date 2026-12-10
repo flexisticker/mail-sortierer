@@ -348,3 +348,10 @@ details.cat > summary > * { min-width: 0; max-width: 100%; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .grid2 > label { display: grid; gap: 4px; }
 @media (max-width: 700px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+
+/* Version oben neben dem Namen (2.13.1) – rot hinterlegt, wenn ein Update bereitsteht */
+.top .ver { font-size: 12px; color: var(--muted); text-decoration: none; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; margin-left: -8px; white-space: nowrap; }
+.top .ver:hover { color: var(--text); }
+.top .ver.up { color: #fff; background: var(--bad); border-color: var(--bad); }
+.changelog h2 { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.changelog ul { margin: 0; padding-left: 20px; }
